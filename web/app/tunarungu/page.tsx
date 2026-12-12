@@ -49,6 +49,7 @@ function TunarunguContent({
   const [fontScale, setFontScale] = useState(initialSettings ? Number(initialSettings.font_scale) : 1.25);
   const [running, setRunning] = useState(false);
   const [lines, setLines] = useState<LineItem[]>([]);
+  const [registeredOnly, setRegisteredOnly] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [autoScroll, setAutoScroll] = useState(true);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
@@ -75,7 +76,7 @@ function TunarunguContent({
   }
 
   function formatTranscriptText(): string {
-    return lines
+    return visibleLines
       .map((l) => `[${l.timeLabel}] ${l.speakerLabel}: ${l.text}`)
       .join("\n");
   }
@@ -169,6 +170,8 @@ function TunarunguContent({
     supabase.from("settings").update({ font_scale: clamped }).eq("user_id", profile.id).then();
   }
 
+  const visibleLines = registeredOnly ? lines.filter((l) => l.speakerId !== null) : lines;
+
   return (
     <PageShell title="Mode Tunarungu">
       <ServerStatus status={healthStatus} onRetry={retryHealth} />
@@ -199,6 +202,18 @@ function TunarunguContent({
         </div>
       </div>
 
+      <label className="flex min-h-[48px] cursor-pointer items-center justify-between gap-3 rounded-xl bg-surface px-4 py-2">
+        <span className="text-sm font-bold text-text">
+          Hanya pembicara terdaftar
+        </span>
+        <input
+          type="checkbox"
+          checked={registeredOnly}
+          onChange={(e) => setRegisteredOnly(e.target.checked)}
+          className="h-5 w-5"
+        />
+      </label>
+
       {(micError || statusMsg) && (
         <p role="alert" className="rounded-xl border-2 border-danger bg-surface p-3 font-bold text-danger">
           {micError || statusMsg}
@@ -216,13 +231,15 @@ function TunarunguContent({
         className="flex max-h-[52dvh] flex-col gap-3 overflow-y-auto pr-1"
         style={{ fontSize: `${Math.round(18 * fontScale)}px` }}
       >
-        {lines.length === 0 ? (
+        {visibleLines.length === 0 ? (
           <p className="rounded-xl bg-surface p-4 text-base text-text-muted">
-            Belum ada ucapan. Tekan Mulai untuk memulai transkripsi.
+            {registeredOnly && lines.length > 0
+              ? "Belum ada ucapan dari pembicara terdaftar."
+              : "Belum ada ucapan. Tekan Mulai untuk memulai transkripsi."}
           </p>
         ) : (
-          lines.map((line) => {
-            const uniqueLabels = Array.from(new Set(lines.map((l) => l.speakerLabel)));
+          visibleLines.map((line) => {
+            const uniqueLabels = Array.from(new Set(visibleLines.map((l) => l.speakerLabel)));
             return (
               <TranscriptLine
                 key={line.id}

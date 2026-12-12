@@ -9,8 +9,13 @@ _model: Any = None
 HALLUCINATION_PHRASES = {
     "terima kasih",
     "terima kasih telah menonton",
+    "terima kasih sudah menonton",
+    "sampai jumpa",
     "sampai jumpa lagi",
+    "sampai jumpa di bawah",
+    "sampai jumpa di video selanjutnya",
     "selamat tinggal",
+    "jangan lupa subscribe",
     "subscribe",
     "halo",
 }
@@ -37,6 +42,10 @@ def transcribe_pcm16(pcm16_bytes: bytes, sample_rate: int = 16000) -> str:
     audio_i16 = np.frombuffer(pcm16_bytes, dtype="<i2")
     audio_f32 = audio_i16.astype(np.float32) / 32768.0
     if audio_f32.size == 0:
+        return ""
+    # Abaikan potongan hening agar Whisper tidak berhalusinasi frasa penutup video
+    rms = float(np.sqrt(np.mean(audio_f32 * audio_f32)))
+    if rms < 0.008:
         return ""
 
     segments, _ = _model.transcribe(
