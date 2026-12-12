@@ -111,7 +111,9 @@ async def ws_tunarungu(ws: WebSocket) -> None:
             registered=registered,
         )
         tail_bytes_len = int(settings.sample_rate * TAIL_SECONDS) * SAMPLE_WIDTH_BYTES
+        speaker_win_len = int(settings.sample_rate * 6.0) * SAMPLE_WIDTH_BYTES
         prev_tail = b""
+        speaker_buf = b""
         prev_text = ""
         elapsed_ms = 0
 
@@ -147,11 +149,12 @@ async def ws_tunarungu(ws: WebSocket) -> None:
 
             combined = prev_tail + pcm_chunk
             prev_tail = pcm_chunk[-tail_bytes_len:] if len(pcm_chunk) > tail_bytes_len else pcm_chunk
+            speaker_buf = (speaker_buf + pcm_chunk)[-speaker_win_len:]
 
-            # Jalankan STT dan ekstraksi embedding pembicara secara paralel (PRD 18.6)
+            # Jalankan STT (potongan cepat) dan ekstraksi voiceprint (jendela 6 detik utuh) secara paralel
             raw_text, emb = await asyncio.gather(
                 asyncio.to_thread(whisper_stt.transcribe_pcm16, combined, audio_msg.sample_rate),
-                asyncio.to_thread(diarization.extract_embedding, combined, audio_msg.sample_rate),
+                asyncio.to_thread(diarization.extract_embedding, speaker_buf, audio_msg.sample_rate),
             )
             # audio mentah tidak pernah disimpan (NF-11)
             del combined, pcm_chunk

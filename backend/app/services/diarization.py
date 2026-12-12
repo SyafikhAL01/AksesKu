@@ -32,10 +32,10 @@ def extract_embedding(pcm16_bytes: bytes, sample_rate: int = 16000) -> list[floa
     if audio_i16.size == 0:
         return None
     audio_f32 = audio_i16.astype(np.float32) / 32768.0
-    # Buang hening agar ciri suara pada ucapan singkat tidak tercampur noise latar
-    speech = audio_f32[np.abs(audio_f32) > 0.015]
-    if speech.size >= int(sample_rate * 0.4):
-        audio_f32 = speech
+    # Pastikan tidak memotong sampel agar gelombang bicara tetap utuh untuk wespeaker
+    rms = float(np.sqrt(np.mean(audio_f32 * audio_f32)))
+    if rms < 0.005:
+        return None
     waveform = torch.from_numpy(audio_f32).unsqueeze(0)
     emb = _embedding_inference({"waveform": waveform, "sample_rate": sample_rate})
     return [float(x) for x in emb.tolist()]
