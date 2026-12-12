@@ -151,7 +151,7 @@ async def ws_tunarungu(ws: WebSocket) -> None:
             # Jalankan STT dan ekstraksi embedding pembicara secara paralel (PRD 18.6)
             raw_text, emb = await asyncio.gather(
                 asyncio.to_thread(whisper_stt.transcribe_pcm16, combined, audio_msg.sample_rate),
-                asyncio.to_thread(diarization.extract_embedding, pcm_chunk, audio_msg.sample_rate),
+                asyncio.to_thread(diarization.extract_embedding, combined, audio_msg.sample_rate),
             )
             # audio mentah tidak pernah disimpan (NF-11)
             del combined, pcm_chunk
