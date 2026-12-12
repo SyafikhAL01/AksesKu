@@ -29,6 +29,7 @@ router = APIRouter()
 
 MAX_FRAME_BYTES = 512 * 1024
 YOLO_RAW_CONF = 0.25  # ambang rendah agar mayoritas meragukan (TN-07) dapat dihitung
+SPEAK_COOLDOWN_S = 3.0  # jeda minimal antar-ucapan biasa agar tidak spam suara
 
 
 class LatestFrameSlot:
@@ -123,6 +124,7 @@ async def ws_tunanetra(ws: WebSocket) -> None:
 
         filtr = RepeatFilter(absent_s=settings.absent_s)
         last_unclear = -1e9
+        last_speak = -1e9
         last_quality_check = -1e9
         last_quality_notice = -1e9
         last_jpeg: bytes | None = None
@@ -178,7 +180,7 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                 slot.put(frame)
 
         async def worker() -> None:
-            nonlocal last_unclear, last_quality_check, last_quality_notice, last_jpeg, last_items
+            nonlocal last_unclear, last_speak, last_quality_check, last_quality_notice, last_jpeg, last_items
             while True:
                 frame = await slot.take()
                 if frame is None:
@@ -220,6 +222,25 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                     )
 
                 if not dets:
+                    # Fallback aman bila ada deteksi keyakinan rendah (belum pasti jenisnya)
+                    if (
+                        len(semua) == 1
+                        and sekarang - last_speak >= SPEAK_COOLDOWN_S
+                    ):
+                        d0 = semua[0]
+                        x1, y1, x2, y2 = d0["box"]
+                        b0 = Box(x1, y1, x2, y2)
+                        pos0 = posisi(b0, frame.w)
+                        dist0 = jarak(b0, frame.w, frame.h, settings.near_area_ratio, settings.mid_area_ratio)
+                        last_speak = sekarang
+                        await kirim(
+                            ws,
+                            type="detections",
+                            seq=frame.seq,
+                            items=[],
+                            sentence=f"Ada objek di {pos0}, {dist0}.",
+                            speak=True,
+                        )
                     continue
 
                 items = []
@@ -251,16 +272,21 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                 if not items:
                     continue
 
+                has_danger = any(i["danger"] for i in items[: settings.max_items_per_sentence])
+                if not has_danger and sekarang - last_speak < SPEAK_COOLDOWN_S:
+                    continue
+
                 terpilih = items[: settings.max_items_per_sentence]
                 kalimat = susun_kalimat(terpilih, settings.max_items_per_sentence)
                 if not kalimat:
                     continue
 
+                last_speak = sekarang
                 log_id = await db.add_detection_log(
                     session_id,
                     kalimat,
                     terpilih,
-                    has_danger=any(i["danger"] for i in terpilih),
+                    has_danger=has_danger,
                 )
                 await kirim(
                     ws,

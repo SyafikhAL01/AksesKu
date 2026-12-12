@@ -26,7 +26,7 @@ export function CameraView({ videoRef, active, fullScreen = false }: CameraViewP
             Kamera nonaktif
           </div>
         )}
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-bg/80 via-bg/30 to-bg/90" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-bg/50 via-transparent to-bg/60" />
       </div>
     );
   }

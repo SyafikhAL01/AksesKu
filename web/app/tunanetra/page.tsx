@@ -192,17 +192,74 @@ function TunanetraContent({
     supabase.from("settings").update({ tts_rate: r, tts_volume: v }).eq("user_id", profile.id).then();
   }
 
+  if (running) {
+    return (
+      <div className="relative z-10 flex min-h-[calc(100dvh-2rem)] flex-col justify-between">
+        <CameraView videoRef={videoRef} active={cameraActive} fullScreen />
+
+        <header className="relative z-10 flex items-center justify-between gap-3 rounded-2xl bg-bg/55 px-4 py-2 backdrop-blur-md">
+          <h1 className="text-lg font-extrabold text-text">Mode Tunanetra</h1>
+          <span className="text-xs font-bold text-text-muted">{socketStatus}</span>
+        </header>
+
+        <div className="relative z-10 mt-auto flex flex-col gap-3 pb-2">
+          <section
+            aria-live="polite"
+            className="rounded-2xl border-2 border-primary bg-bg/60 p-4 text-center text-lg font-bold text-text shadow-lg backdrop-blur-md"
+          >
+            {lastSentence}
+          </section>
+
+          {(cameraError || errorMsg) && (
+            <p role="alert" className="rounded-xl border-2 border-danger bg-bg/75 p-3 text-center font-bold text-danger backdrop-blur-md">
+              {cameraError || errorMsg}
+            </p>
+          )}
+
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={() => send({ type: "command", name: "ocr" })}
+              className="min-h-[48px] rounded-xl border border-text-muted/60 bg-bg/60 px-2 py-2 text-xs font-bold text-text backdrop-blur-md cursor-pointer"
+            >
+              Baca teks
+            </button>
+            <button
+              type="button"
+              onClick={() => send({ type: "command", name: "summary" })}
+              className="min-h-[48px] rounded-xl border border-text-muted/60 bg-bg/60 px-2 py-2 text-xs font-bold text-text backdrop-blur-md cursor-pointer"
+            >
+              Ringkas
+            </button>
+            <button
+              type="button"
+              disabled={!lastLogId}
+              onClick={handleFlagWrong}
+              className="min-h-[48px] rounded-xl border border-danger/80 bg-bg/60 px-2 py-2 text-xs font-bold text-danger backdrop-blur-md disabled:opacity-50 cursor-pointer"
+            >
+              Tandai salah
+            </button>
+          </div>
+
+          <BigButton size="large" variant="danger" onClick={handleToggle}>
+            Berhenti
+          </BigButton>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="relative z-10 flex min-h-[calc(100dvh-2rem)] flex-col justify-between gap-4">
       <CameraView videoRef={videoRef} active={cameraActive} fullScreen />
 
-      <div className="relative z-10 flex flex-col gap-3 rounded-2xl bg-bg/85 p-3 backdrop-blur-sm">
+      <div className="relative z-10 flex flex-col gap-3 rounded-2xl bg-bg/80 p-3 backdrop-blur-sm">
         <PageShell title="Mode Tunanetra">
           <ServerStatus status={healthStatus} onRetry={retryHealth} />
 
           <section
             aria-live="polite"
-            className="min-h-[84px] rounded-xl border-2 border-primary bg-surface/95 p-4 text-lg font-bold text-text shadow-md"
+            className="min-h-[72px] rounded-xl border-2 border-primary bg-surface/95 p-4 text-lg font-bold text-text shadow-md"
           >
             {lastSentence}
           </section>
