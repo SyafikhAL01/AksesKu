@@ -1,4 +1,4 @@
-"""backend/app/ws/tunarungu.py -- Mode Tunarungu Sprint 1 (TR-01: transkripsi Whisper sederhana)."""
+"""backend/app/ws/tunarungu.py -- Mode Tunarungu Sprint 2 (TR-01, TR-02)."""
 import asyncio
 import base64
 import contextlib
@@ -8,12 +8,15 @@ import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
+from app.api.speakers import unpack_embedding
 from app.core.auth import AuthError, verify_token
 from app.core.config import settings
 from app.core.schemas import AudioMessage, AuthMessage, StartMessage
 from app.core.session_limit import limiter
 from app.core.supabase_client import db
-from app.services import whisper_stt
+from app.logic.deteksi_nama import is_user_called
+from app.logic.pelacak_pembicara import SessionSpeakerTracker
+from app.services import diarization, whisper_stt
 
 log = logging.getLogger("aksesku.ws.tunarungu")
 router = APIRouter()
@@ -88,6 +91,25 @@ async def ws_tunarungu(ws: WebSocket) -> None:
         session_id = await db.create_transcript(user_id, mode="tunarungu")
         await kirim(ws, type="ready", session_id=session_id)
 
+        # Muat voiceprint pembicara terdaftar (TR-05) & display_name (TR-06)
+        display_name = ""
+        with contextlib.suppress(Exception):
+            display_name = await db.get_display_name(user_id)
+
+        registered: list[tuple[str, str, list[float]]] = []
+        with contextlib.suppress(Exception):
+            rows = await db.list_speakers(user_id)
+            for row in rows:
+                emb_vec = unpack_embedding(row.get("voiceprint", b""))
+                if emb_vec:
+                    registered.append((str(row["id"]), str(row["name"]), emb_vec))
+
+        tracker = SessionSpeakerTracker(
+            cluster_threshold=settings.session_cluster_threshold,
+            match_threshold=settings.speaker_match_threshold,
+            min_segment_s=settings.min_segment_s,
+            registered=registered,
+        )
         tail_bytes_len = int(settings.sample_rate * TAIL_SECONDS) * SAMPLE_WIDTH_BYTES
         prev_tail = b""
         prev_text = ""
@@ -117,7 +139,8 @@ async def ws_tunarungu(ws: WebSocket) -> None:
                 continue
 
             pcm_chunk = base64.b64decode(audio_msg.data)
-            chunk_ms = int((len(pcm_chunk) / SAMPLE_WIDTH_BYTES) / audio_msg.sample_rate * 1000)
+            chunk_s = (len(pcm_chunk) / SAMPLE_WIDTH_BYTES) / audio_msg.sample_rate
+            chunk_ms = int(chunk_s * 1000)
             start_ms = elapsed_ms
             end_ms = elapsed_ms + chunk_ms
             elapsed_ms = end_ms
@@ -125,7 +148,11 @@ async def ws_tunarungu(ws: WebSocket) -> None:
             combined = prev_tail + pcm_chunk
             prev_tail = pcm_chunk[-tail_bytes_len:] if len(pcm_chunk) > tail_bytes_len else pcm_chunk
 
-            raw_text = await asyncio.to_thread(whisper_stt.transcribe_pcm16, combined, audio_msg.sample_rate)
+            # Jalankan STT dan ekstraksi embedding pembicara secara paralel (PRD 18.6)
+            raw_text, emb = await asyncio.gather(
+                asyncio.to_thread(whisper_stt.transcribe_pcm16, combined, audio_msg.sample_rate),
+                asyncio.to_thread(diarization.extract_embedding, pcm_chunk, audio_msg.sample_rate),
+            )
             # audio mentah tidak pernah disimpan (NF-11)
             del combined, pcm_chunk
 
@@ -134,25 +161,26 @@ async def ws_tunarungu(ws: WebSocket) -> None:
                 continue
             prev_text = raw_text
 
-            speaker_label = "Pembicara 1"  # TR-02 (pemisahan pembicara) dijadwalkan di Sprint 2
+            speaker_label, speaker_id = tracker.assign_with_id(emb, chunk_s)
+            called = is_user_called(clean_text, display_name, settings.alert_keywords)
             await kirim(
                 ws,
                 type="transcript",
                 seq=audio_msg.seq,
                 speaker_label=speaker_label,
-                speaker_id=None,
+                speaker_id=speaker_id,
                 text=clean_text,
                 start_ms=start_ms,
                 end_ms=end_ms,
-                user_called=False,
+                user_called=called,
             )
             await db.add_transcript_line(
                 transcript_id=session_id,
                 speaker_label=speaker_label,
                 text=clean_text,
                 offset_ms=start_ms,
-                speaker_id=None,
-                is_user_called=False,
+                speaker_id=speaker_id,
+                is_user_called=called,
             )
     except WebSocketDisconnect:
         pass

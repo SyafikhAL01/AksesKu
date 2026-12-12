@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
 import { BigButton } from "@/components/BigButton";
 import { CameraView } from "@/components/CameraView";
 import { PageShell } from "@/components/PageShell";
@@ -9,6 +10,8 @@ import { useAiSocket } from "@/hooks/useAiSocket";
 import { useCamera } from "@/hooks/useCamera";
 import { useRequireSession, type Profile, type UserSettings } from "@/hooks/useRequireSession";
 import { useSpeech } from "@/hooks/useSpeech";
+import { DANGER_PATTERN, useVibrate } from "@/hooks/useVibrate";
+import { useVoiceCommand } from "@/hooks/useVoiceCommand";
 import { useWarmup } from "@/hooks/useWarmup";
 import type { ServerMessage } from "@/lib/protocol";
 import { supabase } from "@/lib/supabase";
@@ -25,18 +28,39 @@ function TunanetraContent({
   const [rate, setRate] = useState(initialSettings ? Number(initialSettings.tts_rate) : 1.0);
   const [volume, setVolume] = useState(initialSettings ? Number(initialSettings.tts_volume) : 1.0);
   const [running, setRunning] = useState(false);
+  const [powerSaver, setPowerSaver] = useState(false);
+  const [targetLabel, setTargetLabel] = useState("");
+  const [lastLogId, setLastLogId] = useState<string | null>(null);
+  const [flagNotice, setFlagNotice] = useState<string | null>(null);
   const [lastSentence, setLastSentence] = useState("Tekan Mulai untuk mengenali objek sekitar.");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // TN-14: otomatis aktif bila Battery Status API tersedia dan baterai < 20%
+  useEffect(() => {
+    const nav = navigator as unknown as { getBattery?: () => Promise<{ level: number }> };
+    if (typeof nav.getBattery !== "function") return;
+    nav.getBattery().then((b) => {
+      if (b.level < 0.2) setPowerSaver(true);
+    }).catch(() => {});
+  }, []);
+
   const { speak, stop: stopSpeech } = useSpeech(rate, volume);
+  const { vibrate } = useVibrate(initialSettings ? Boolean(initialSettings.vibration_enabled) : true);
 
   const handleServerMessage = useCallback(
     (msg: ServerMessage) => {
       if (msg.type === "detections") {
+        const hasDanger = msg.items.some((i) => i.danger);
         setLastSentence(msg.sentence);
+        setLastLogId(msg.log_id ?? null);
+        setFlagNotice(null);
+        if (hasDanger) vibrate(DANGER_PATTERN);
         if (msg.speak) {
-          speak(msg.sentence, { interrupt: msg.items.some((i) => i.danger) });
+          speak(msg.sentence, { interrupt: hasDanger });
         }
+      } else if (msg.type === "info") {
+        setLastSentence(msg.text);
+        if (msg.speak) speak(msg.text);
       } else if (msg.type === "notice" || msg.type === "busy" || msg.type === "error") {
         setLastSentence(msg.message);
         speak(msg.message);
@@ -45,7 +69,7 @@ function TunanetraContent({
         }
       }
     },
-    [speak]
+    [speak, vibrate]
   );
 
   const { status: socketStatus, connect, send, disconnect } = useAiSocket({
@@ -62,26 +86,65 @@ function TunanetraContent({
     },
   });
 
+  const camFps = powerSaver ? 2 : 3;
+  const camWidth = powerSaver ? 320 : 480;
+  const camQuality = powerSaver ? 0.5 : 0.6;
+
   const { videoRef, active: cameraActive, error: cameraError, startCamera, stopCamera } = useCamera({
-    fps: 3,
-    frameWidth: 480,
-    jpegQuality: 0.6,
+    fps: camFps,
+    frameWidth: camWidth,
+    jpegQuality: camQuality,
     onFrame: (seq, w, h, data) => {
       send({ type: "frame", seq, w, h, data });
     },
   });
 
-  async function handleToggle() {
-    if (running) {
-      disconnect();
-      stopCamera();
-      stopSpeech();
-      setRunning(false);
-      setLastSentence("Deteksi dihentikan.");
-      speak("Deteksi dihentikan.");
+  async function handleFlagWrong() {
+    if (!lastLogId) return;
+    const { error } = await supabase
+      .from("detection_logs")
+      .update({ flagged_wrong: true })
+      .eq("id", lastLogId);
+    const msg = error ? "Gagal menandai deteksi." : "Deteksi ditandai salah. Terima kasih.";
+    setFlagNotice(msg);
+    speak(msg);
+  }
+
+  function handleEmergency() {
+    const rawContact = (profile.emergency_contact ?? "").trim();
+    const phone = rawContact.includes("|") ? rawContact.split("|")[1].trim() : rawContact;
+    if (!phone) {
+      const msg = "Isi kontak darurat di halaman Profil terlebih dulu.";
+      setErrorMsg(msg);
+      speak(msg);
       return;
     }
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+      const msg = "Peramban tidak mendukung lokasi.";
+      setErrorMsg(msg);
+      speak(msg);
+      return;
+    }
+    speak("Mengambil lokasi darurat.");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords;
+        const text = `Saya butuh bantuan. Lokasi saya: https://maps.google.com/?q=${latitude},${longitude}`;
+        const smsUrl = `sms:${encodeURIComponent(phone)}?body=${encodeURIComponent(text)}`;
+        speak("Lokasi siap, aplikasi pesan dibuka.");
+        window.location.href = smsUrl;
+      },
+      () => {
+        const msg = "Gagal mendapatkan lokasi. Pastikan izin lokasi aktif.";
+        setErrorMsg(msg);
+        speak(msg);
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  }
 
+  async function handleStart() {
+    if (running) return;
     setErrorMsg(null);
     // Suara pertama wajib dipicu gestur pengguna (syarat iOS, PRD 19.4)
     speak("Mulai mendeteksi.");
@@ -92,9 +155,34 @@ function TunanetraContent({
     }
 
     supabase.from("profiles").update({ last_mode: "tunanetra" }).eq("id", profile.id).then();
-    connect({ confidence_threshold: 0.5, fps: 3 });
+    connect({
+      confidence_threshold: 0.5,
+      fps: 3,
+      target_label: targetLabel.trim() || null,
+    });
     setRunning(true);
   }
+
+  function handleStop() {
+    if (!running) return;
+    disconnect();
+    stopCamera();
+    stopSpeech();
+    setRunning(false);
+    setLastSentence("Deteksi dihentikan.");
+    speak("Deteksi dihentikan.");
+  }
+
+  function handleToggle() {
+    if (running) handleStop();
+    else void handleStart();
+  }
+
+  const { supported: voiceCmdSupported } = useVoiceCommand({
+    enabled: true,
+    onStartCommand: () => void handleStart(),
+    onStopCommand: handleStop,
+  });
 
   function updateQuickAudio(nextRate: number, nextVolume: number) {
     const r = Math.min(2.0, Math.max(0.5, Number(nextRate.toFixed(1))));
@@ -172,7 +260,83 @@ function TunanetraContent({
         </div>
       </section>
 
+      <section aria-label="Alat bantu lanjutan" className="flex flex-col gap-3 rounded-xl bg-surface p-4">
+        <div className="flex flex-col gap-2">
+          <label htmlFor="target-label" className="text-sm font-bold text-text">
+            Cari objek tertentu (opsional, contoh: bottle, chair, cell phone)
+          </label>
+          <input
+            id="target-label"
+            type="text"
+            value={targetLabel}
+            onChange={(e) => setTargetLabel(e.target.value)}
+            placeholder="Kosongkan untuk semua objek"
+            className="min-h-[48px] rounded-lg border-2 border-text-muted bg-bg px-3 py-2 text-base text-text"
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            disabled={!running}
+            onClick={() => send({ type: "command", name: "ocr" })}
+            className="min-h-[48px] rounded-lg border-2 border-text-muted bg-bg px-3 py-2 font-bold text-text disabled:opacity-50 cursor-pointer"
+          >
+            Baca teks
+          </button>
+          <button
+            type="button"
+            disabled={!running}
+            onClick={() => send({ type: "command", name: "summary" })}
+            className="min-h-[48px] rounded-lg border-2 border-text-muted bg-bg px-3 py-2 font-bold text-text disabled:opacity-50 cursor-pointer"
+          >
+            Ringkas sekitar
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            aria-pressed={powerSaver}
+            onClick={() => setPowerSaver((p) => !p)}
+            className={`min-h-[48px] rounded-lg border-2 px-3 py-2 font-bold cursor-pointer ${
+              powerSaver ? "border-primary bg-primary text-primary-text" : "border-text-muted bg-bg text-text"
+            }`}
+          >
+            {powerSaver ? "Hemat baterai: ON" : "Hemat baterai: OFF"}
+          </button>
+          <button
+            type="button"
+            disabled={!lastLogId}
+            onClick={handleFlagWrong}
+            className="min-h-[48px] rounded-lg border-2 border-danger bg-bg px-3 py-2 font-bold text-danger disabled:opacity-50 cursor-pointer"
+          >
+            Tandai salah
+          </button>
+        </div>
+        {flagNotice && (
+          <p role="status" className="text-sm font-bold text-success">
+            {flagNotice}
+          </p>
+        )}
+      </section>
+
       <CameraView videoRef={videoRef} active={cameraActive} />
+
+      {voiceCmdSupported && (
+        <p className="text-sm text-text-muted">
+          Perintah suara aktif: ucapkan &ldquo;mulai&rdquo; atau &ldquo;berhenti&rdquo;.
+        </p>
+      )}
+
+      <BigButton size="large" variant="danger" onClick={handleEmergency}>
+        Darurat (Kirim Lokasi)
+      </BigButton>
+
+      <Link
+        href="/tunanetra/transkrip"
+        className="inline-flex min-h-[52px] w-full items-center justify-center rounded-xl border-2 border-text-muted bg-surface px-4 py-2 text-lg font-bold text-text"
+      >
+        Riwayat Transkrip Tunanetra
+      </Link>
     </PageShell>
   );
 }

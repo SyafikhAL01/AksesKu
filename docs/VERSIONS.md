@@ -14,16 +14,25 @@ Dicatat sesuai aturan PRD 8.3 dari keluaran `npm ls --depth=0` dan `pip freeze` 
 - `eslint-config-next`: `16.5.1`
 - `vitest`: `3.2.7`
 
-## Backend (`backend/` — dependensi dev & API inti)
+## Backend (`backend/` — terpasang penuh di `.venv`)
 - `fastapi`: `0.168.0`
+- `uvicorn`: `0.56.0`
 - `starlette`: `1.10.0`
 - `pydantic`: `2.14.4`
 - `pydantic_core`: `2.50.5`
 - `pydantic-settings`: `2.16.4`
-- `httpx`: `0.29.0`
+- `supabase`: `2.34.1`
+- `httpx`: `0.28.1`
+- `ultralytics`: `8.4.235`
+- `faster-whisper`: `1.2.1`
+- `pyannote.audio`: `4.2.0`
+- `torch`: `2.15.0`
+- `torchaudio`: `2.11.1`
+- `numpy`: `2.5.5`
+- `opencv-python-headless`: `5.1.0.95`
 - `pytest`: `9.2.0`
 - `ruff`: `0.17.7`
 - `anyio`: `4.16.0`
 - `python-dotenv`: `1.2.4`
 
-> **Catatan:** Dependensi berat model AI pada `backend/requirements.txt` (`supabase`, `ultralytics`, `faster-whisper`, `pyannote.audio`, `torch`, `numpy`, `opencv-python-headless`) dan `cloudflared` belum diinstal di lingkungan ini; kunci versinya di sini setelah instalasi di laptop server saat langkah `[Manusia]` (`SP-01`).
+> **Catatan:** Versi `cloudflared` dicatat saat tunnel dijalankan di laptop server.

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BigButton } from "@/components/BigButton";
 import { PageShell } from "@/components/PageShell";
 import { ServerStatus } from "@/components/ServerStatus";
@@ -8,6 +9,7 @@ import { TranscriptLine } from "@/components/TranscriptLine";
 import { useAiSocket } from "@/hooks/useAiSocket";
 import { useMicrophone } from "@/hooks/useMicrophone";
 import { useRequireSession, type Profile, type UserSettings } from "@/hooks/useRequireSession";
+import { USER_CALLED_PATTERN, useVibrate } from "@/hooks/useVibrate";
 import { useWarmup } from "@/hooks/useWarmup";
 import type { ServerMessage } from "@/lib/protocol";
 import { supabase } from "@/lib/supabase";
@@ -27,6 +29,11 @@ function formatOffsetMs(ms: number): string {
   return `${m}:${s}`;
 }
 
+function speakerIndexFromLabel(label: string): number {
+  const m = /(\d+)/.exec(label);
+  return m ? Math.max(0, Number(m[1]) - 1) : 0;
+}
+
 function TunarunguContent({
   profile,
   initialSettings,
@@ -40,9 +47,65 @@ function TunarunguContent({
   const [running, setRunning] = useState(false);
   const [lines, setLines] = useState<LineItem[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [autoScroll, setAutoScroll] = useState(true);
+  const logContainerRef = useRef<HTMLDivElement | null>(null);
+  const { vibrate } = useVibrate(initialSettings ? Boolean(initialSettings.vibration_enabled) : true);
+
+  useEffect(() => {
+    const el = logContainerRef.current;
+    if (autoScroll && el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [lines, autoScroll]);
+
+  function handleLogScroll() {
+    const el = logContainerRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+    setAutoScroll(atBottom);
+  }
+
+  function scrollToLatest() {
+    const el = logContainerRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    setAutoScroll(true);
+  }
+
+  function formatTranscriptText(): string {
+    return lines
+      .map((l) => `[${l.timeLabel}] ${l.speakerLabel}: ${l.text}`)
+      .join("\n");
+  }
+
+  async function handleCopyTranscript() {
+    const text = formatTranscriptText();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatusMsg("Transkrip disalin ke papan klip.");
+    } catch {
+      setStatusMsg("Gagal menyalin otomatis. Pilih teks secara manual.");
+    }
+  }
+
+  function handleDownloadTranscript() {
+    const text = formatTranscriptText();
+    if (!text) return;
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const filename = `transkrip-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.txt`;
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     if (msg.type === "transcript") {
+      if (msg.user_called) vibrate(USER_CALLED_PATTERN);
       setLines((prev) => [
         ...prev,
         {
@@ -57,7 +120,7 @@ function TunarunguContent({
       setStatusMsg(msg.message);
       if (msg.type === "busy") setRunning(false);
     }
-  }, []);
+  }, [vibrate]);
 
   const { status: socketStatus, connect, send, disconnect } = useAiSocket({
     mode: "tunarungu",
@@ -140,11 +203,13 @@ function TunarunguContent({
 
       <p className="text-sm text-text-muted">Status koneksi AI: {socketStatus}</p>
 
-      <section
+      <div
+        ref={logContainerRef}
+        onScroll={handleLogScroll}
         role="log"
         aria-live="polite"
         aria-label="Hasil transkrip langsung"
-        className="flex flex-col gap-3"
+        className="flex max-h-[52dvh] flex-col gap-3 overflow-y-auto pr-1"
         style={{ fontSize: `${Math.round(18 * fontScale)}px` }}
       >
         {lines.length === 0 ? (
@@ -156,14 +221,46 @@ function TunarunguContent({
             <TranscriptLine
               key={line.id}
               speakerLabel={line.speakerLabel}
-              speakerIndex={0}
+              speakerIndex={speakerIndexFromLabel(line.speakerLabel)}
               text={line.text}
               timeLabel={line.timeLabel}
               userCalled={line.userCalled}
             />
           ))
         )}
-      </section>
+      </div>
+
+      {!autoScroll && lines.length > 0 && (
+        <BigButton variant="secondary" onClick={scrollToLatest}>
+          Ke teks terbaru
+        </BigButton>
+      )}
+
+      {lines.length > 0 && (
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={handleCopyTranscript}
+            className="min-h-[48px] rounded-xl border-2 border-text-muted bg-surface px-3 py-2 font-bold text-text cursor-pointer"
+          >
+            Salin
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadTranscript}
+            className="min-h-[48px] rounded-xl border-2 border-text-muted bg-surface px-3 py-2 font-bold text-text cursor-pointer"
+          >
+            Unduh .txt
+          </button>
+        </div>
+      )}
+
+      <Link
+        href="/tunarungu/pembicara"
+        className="inline-flex min-h-[52px] w-full items-center justify-center rounded-xl border-2 border-text-muted bg-surface px-4 py-2 text-lg font-bold text-text"
+      >
+        Daftar Pembicara
+      </Link>
     </PageShell>
   );
 }

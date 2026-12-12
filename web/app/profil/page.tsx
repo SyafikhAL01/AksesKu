@@ -17,6 +17,7 @@ function ProfilContent({
 }) {
   const [name, setName] = useState(profile.display_name);
   const [defaultMode, setDefaultMode] = useState<"tunanetra" | "tunarungu">(profile.default_mode);
+  const [emergencyContact, setEmergencyContact] = useState(profile.emergency_contact ?? "");
   const [sessionCount, setSessionCount] = useState(0);
   const [speakerCount, setSpeakerCount] = useState(0);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -53,7 +54,11 @@ function ProfilContent({
     setStatusMsg(null);
     const { data, error: updErr } = await supabase
       .from("profiles")
-      .update({ display_name: trimmed, default_mode: defaultMode })
+      .update({
+        display_name: trimmed,
+        default_mode: defaultMode,
+        emergency_contact: emergencyContact.trim() || null,
+      })
       .eq("id", profile.id)
       .select()
       .single();
@@ -113,6 +118,20 @@ function ProfilContent({
           </label>
         </fieldset>
 
+        <div className="flex flex-col gap-2">
+          <label htmlFor="emergency-contact" className="font-bold text-text">
+            Kontak darurat (opsional, contoh: Ibu|08123456789)
+          </label>
+          <input
+            id="emergency-contact"
+            type="text"
+            value={emergencyContact}
+            onChange={(e) => setEmergencyContact(e.target.value)}
+            placeholder="Nama|Nomor HP"
+            className="min-h-[48px] rounded-xl border-2 border-text-muted bg-surface px-4 py-2 text-lg text-text"
+          />
+        </div>
+
         <section className="flex justify-between rounded-xl bg-surface p-4 text-base text-text-muted">
           <span>Jumlah sesi: <strong className="text-text">{sessionCount}</strong></span>
           <span>Pembicara: <strong className="text-text">{speakerCount}</strong></span>
@@ -128,6 +147,20 @@ function ProfilContent({
           {saving ? "Menyimpan..." : "Simpan"}
         </BigButton>
       </form>
+
+      <Link
+        href="/riwayat/transkrip"
+        className="inline-flex min-h-[52px] w-full items-center justify-center rounded-xl border-2 border-text-muted bg-surface px-4 py-2 text-lg font-bold text-text"
+      >
+        Riwayat Transkrip
+      </Link>
+
+      <Link
+        href="/riwayat/suara"
+        className="inline-flex min-h-[52px] w-full items-center justify-center rounded-xl border-2 border-text-muted bg-surface px-4 py-2 text-lg font-bold text-text"
+      >
+        Riwayat Data Suara
+      </Link>
 
       <Link
         href="/pengaturan"

@@ -8,6 +8,9 @@ class Settings(BaseSettings):
     supabase_url: str
     supabase_service_role_key: str
     hf_token: str | None = None
+    recovery_pepper: str | None = None
+    yolo_weights: str | None = None
+    yolo_money_weights: str | None = None
     max_sessions: int = 3
     allowed_origins: str = ""
 
@@ -23,6 +26,10 @@ class Settings(BaseSettings):
     speaker_match_threshold: float = 0.70
     session_cluster_threshold: float = 0.65
     min_segment_s: float = 0.8
+    brightness_min: float = 40.0
+    blur_var_min: float = 60.0
+    covered_std_max: float = 8.0
+    alert_keywords: tuple[str, ...] = ("awas", "darurat", "kebakaran", "bahaya", "tolong")
 
     @property
     def allowed_origins_list(self) -> list[str]:

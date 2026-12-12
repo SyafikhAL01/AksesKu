@@ -25,3 +25,15 @@ def susun_kalimat(items: list[dict], max_items: int = 3) -> str:
 
 def pesan_gambar_kurang_jelas() -> str:
     return "Gambar kurang jelas."
+
+
+def ringkas_sekitar(items: list[dict], max_items: int = 5) -> str:
+    """Menyusun satu kalimat ringkasan objek sekitar sesuai permintaan (TN-11, tanpa API berbayar)."""
+    if not items:
+        return "Belum ada objek yang terlihat di depan kamera."
+    pilihan = items[:max_items]
+    bahaya = [i for i in pilihan if i.get("danger")]
+    ringkasan = ", ".join(frasa(i) for i in pilihan)
+    if bahaya:
+        return f"Di sekitar Anda ada {len(pilihan)} objek utama, termasuk bahaya: {ringkasan}."
+    return f"Di sekitar Anda terlihat {len(pilihan)} objek: {ringkasan}."

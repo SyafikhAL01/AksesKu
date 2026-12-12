@@ -11,6 +11,7 @@ export interface Profile {
   last_mode: "tunanetra" | "tunarungu" | null;
   consent_at: string;
   created_at: string;
+  emergency_contact?: string | null;
 }
 
 export interface UserSettings {

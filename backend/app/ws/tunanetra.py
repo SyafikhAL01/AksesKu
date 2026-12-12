@@ -1,9 +1,10 @@
-"""backend/app/ws/tunanetra.py -- Mode Tunanetra Sprint 1 (TN-01, TN-02, TN-03, TN-05, NF-03)."""
+"""backend/app/ws/tunanetra.py -- Mode Tunanetra Sprint 2 (TN-01..07, NF-03)."""
 import asyncio
 import base64
 import contextlib
 import json
 import logging
+import time
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
@@ -13,14 +14,21 @@ from app.core.config import settings
 from app.core.schemas import AuthMessage, FrameMessage, StartMessage
 from app.core.session_limit import limiter
 from app.core.supabase_client import db
-from app.logic.kalimat_id import susun_kalimat
+from app.logic.filter_ulang import RepeatFilter
+from app.logic.kalimat_id import (
+    pesan_gambar_kurang_jelas,
+    ringkas_sekitar,
+    susun_kalimat,
+)
 from app.logic.posisi_jarak import Box, jarak, posisi
-from app.services import yolo_detector
+from app.logic.prioritas_bahaya import is_danger, urutkan
+from app.services import camera_quality, ocr, yolo_detector
 
 log = logging.getLogger("aksesku.ws.tunanetra")
 router = APIRouter()
 
 MAX_FRAME_BYTES = 512 * 1024
+YOLO_RAW_CONF = 0.25  # ambang rendah agar mayoritas meragukan (TN-07) dapat dihitung
 
 
 class LatestFrameSlot:
@@ -109,8 +117,16 @@ async def ws_tunanetra(ws: WebSocket) -> None:
             if start_msg.settings.confidence_threshold is not None
             else settings.conf_threshold
         )
+        target_label = start_msg.settings.target_label
         session_id = await db.create_transcript(user_id, mode="tunanetra")
         await kirim(ws, type="ready", session_id=session_id)
+
+        filtr = RepeatFilter(absent_s=settings.absent_s)
+        last_unclear = -1e9
+        last_quality_check = -1e9
+        last_quality_notice = -1e9
+        last_jpeg: bytes | None = None
+        last_items: list[dict] = []
 
         async def reader() -> None:
             while True:
@@ -122,6 +138,24 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                     break
                 if tipe == "ping":
                     await kirim(ws, type="pong")
+                    continue
+                if tipe == "command":
+                    cmd_name = msg.get("name")
+                    if cmd_name == "ocr":
+                        if not last_jpeg:
+                            await kirim(ws, type="notice", code="no_text", message="Tidak ada tulisan terbaca.")
+                        else:
+                            text = await asyncio.to_thread(ocr.read_text, last_jpeg)
+                            if text:
+                                await kirim(ws, type="info", kind="ocr", text=text, speak=True)
+                            else:
+                                await kirim(ws, type="notice", code="no_text", message="Tidak ada tulisan terbaca.")
+                        continue
+                    if cmd_name == "summary":
+                        summary_text = ringkas_sekitar(last_items)
+                        await kirim(ws, type="info", kind="summary", text=summary_text, speak=True)
+                        continue
+                    await kirim(ws, type="error", code="bad_message", message="Perintah tidak dikenal.")
                     continue
                 if tipe != "frame":
                     await kirim(ws, type="error", code="bad_message", message="Pesan tidak dikenal.")
@@ -137,12 +171,47 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                 slot.put(frame)
 
         async def worker() -> None:
+            nonlocal last_unclear, last_quality_check, last_quality_notice, last_jpeg, last_items
             while True:
                 frame = await slot.take()
                 if frame is None:
                     break
                 jpeg = base64.b64decode(frame.data)
-                dets = await asyncio.to_thread(yolo_detector.detect, jpeg, conf)
+                last_jpeg = jpeg
+
+                # TN-13: cek kualitas kamera maks 1x/detik, cooldown UNCLEAR_COOLDOWN_S
+                now_q = time.monotonic()
+                if now_q - last_quality_check >= 1.0:
+                    last_quality_check = now_q
+                    q_issue = await asyncio.to_thread(
+                        camera_quality.check_quality,
+                        jpeg,
+                        settings.brightness_min,
+                        settings.blur_var_min,
+                        settings.covered_std_max,
+                    )
+                    if q_issue and now_q - last_quality_notice >= settings.unclear_cooldown_s:
+                        last_quality_notice = now_q
+                        await kirim(ws, type="notice", code=q_issue[0], message=q_issue[1])
+                semua = await asyncio.to_thread(yolo_detector.detect, jpeg, min(YOLO_RAW_CONF, conf))
+                dets = [d for d in semua if d["confidence"] >= conf]
+
+                # TN-07: minimal 2 deteksi dan mayoritasnya meragukan -> "Gambar kurang jelas."
+                ragu = len(semua) - len(dets)
+                sekarang = time.monotonic()
+                if (
+                    len(semua) >= 2
+                    and ragu > len(semua) / 2
+                    and sekarang - last_unclear >= settings.unclear_cooldown_s
+                ):
+                    last_unclear = sekarang
+                    await kirim(
+                        ws,
+                        type="notice",
+                        code="image_unclear",
+                        message=pesan_gambar_kurang_jelas(),
+                    )
+
                 if not dets:
                     continue
 
@@ -158,26 +227,42 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                             "confidence": d["confidence"],
                             "position": pos,
                             "distance": dist,
-                            "danger": False,  # TN-04 (prioritas bahaya) dijadwalkan di Sprint 2
+                            "danger": is_danger(d["label"], pos, dist),
                         }
                     )
 
-                kalimat = susun_kalimat(items, settings.max_items_per_sentence)
+                # Simpan daftar terbaru untuk ringkasan sekitar (TN-11)
+                ordered = urutkan(items)
+                last_items = ordered
+
+                # TN-09: bila target_label aktif, hanya objek target dan bahaya
+                if target_label:
+                    ordered = [i for i in ordered if i["label"] == target_label or i["danger"]]
+
+                # TN-04 (urutkan bahaya dulu) lalu TN-06 (filter pengulangan)
+                items = filtr.apply(ordered)
+                if not items:
+                    continue
+
+                terpilih = items[: settings.max_items_per_sentence]
+                kalimat = susun_kalimat(terpilih, settings.max_items_per_sentence)
                 if not kalimat:
                     continue
+
+                log_id = await db.add_detection_log(
+                    session_id,
+                    kalimat,
+                    terpilih,
+                    has_danger=any(i["danger"] for i in terpilih),
+                )
                 await kirim(
                     ws,
                     type="detections",
                     seq=frame.seq,
-                    items=items[: settings.max_items_per_sentence],
+                    items=terpilih,
                     sentence=kalimat,
                     speak=True,
-                )
-                await db.add_detection_log(
-                    session_id,
-                    kalimat,
-                    items[: settings.max_items_per_sentence],
-                    has_danger=False,
+                    log_id=log_id,
                 )
 
         reader_task = asyncio.create_task(reader())

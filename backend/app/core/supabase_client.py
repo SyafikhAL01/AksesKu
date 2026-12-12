@@ -102,5 +102,98 @@ class SupabaseDatabase:
 
         await asyncio.to_thread(_update)
 
+    async def add_speaker(
+        self,
+        owner_id: str,
+        name: str,
+        consent_at: str,
+        voiceprint_bytes: bytes,
+    ) -> str:
+        def _insert() -> str:
+            res = (
+                _get_client()
+                .table("speakers")
+                .insert(
+                    {
+                        "owner_id": owner_id,
+                        "name": name,
+                        "consent_at": consent_at,
+                        "voiceprint": "\\x" + voiceprint_bytes.hex(),
+                    }
+                )
+                .execute()
+            )
+            return str(res.data[0]["id"])
+
+        return await asyncio.to_thread(_insert)
+
+    async def list_speakers(self, owner_id: str) -> list[dict]:
+        def _query() -> list[dict]:
+            res = (
+                _get_client()
+                .table("speakers")
+                .select("id, name, voiceprint")
+                .eq("owner_id", owner_id)
+                .execute()
+            )
+            return list(res.data or [])
+
+        return await asyncio.to_thread(_query)
+
+    async def get_display_name(self, user_id: str) -> str:
+        def _query() -> str:
+            res = (
+                _get_client()
+                .table("profiles")
+                .select("display_name")
+                .eq("id", user_id)
+                .maybe_single()
+                .execute()
+            )
+            if res.data and res.data.get("display_name"):
+                return str(res.data["display_name"])
+            return ""
+
+        return await asyncio.to_thread(_query)
+
+    async def save_recovery_code(self, user_id: str, code_hash: str) -> None:
+        def _upsert() -> None:
+            _get_client().table("recovery_codes").upsert(
+                {"user_id": user_id, "code_hash": code_hash}
+            ).execute()
+
+        await asyncio.to_thread(_upsert)
+
+    async def find_recovery_owner(self, code_hash: str) -> str | None:
+        def _query() -> str | None:
+            res = (
+                _get_client()
+                .table("recovery_codes")
+                .select("user_id")
+                .eq("code_hash", code_hash)
+                .maybe_single()
+                .execute()
+            )
+            if res.data and res.data.get("user_id"):
+                return str(res.data["user_id"])
+            return None
+
+        return await asyncio.to_thread(_query)
+
+    async def claim_recovery(self, old_user_id: str, new_user_id: str) -> None:
+        def _rpc() -> None:
+            _get_client().rpc(
+                "claim_recovery",
+                {"p_old": old_user_id, "p_new": new_user_id},
+            ).execute()
+
+        await asyncio.to_thread(_rpc)
+
+    async def delete_auth_user(self, user_id: str) -> None:
+        def _del() -> None:
+            _get_client().auth.admin.delete_user(user_id)
+
+        await asyncio.to_thread(_del)
+
 
 db = SupabaseDatabase()

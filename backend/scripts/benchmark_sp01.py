@@ -30,14 +30,21 @@ def main() -> None:
     parser.add_argument("--ref", default="", help="Transkrip manual untuk hitung WER")
     args = parser.parse_args()
 
+    import wave
+
+    import numpy as np
     from faster_whisper import WhisperModel
+
+    with wave.open(args.audio, "rb") as wf:
+        pcm = wf.readframes(wf.getnframes())
+    audio_f32 = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
 
     t0 = time.perf_counter()
     model = WhisperModel(args.model, device="cpu", compute_type="int8")
     t_load = time.perf_counter() - t0
 
     t1 = time.perf_counter()
-    segments, _ = model.transcribe(args.audio, language="id", beam_size=1, vad_filter=True)
+    segments, _ = model.transcribe(audio_f32, language="id", beam_size=1, vad_filter=True)
     text = " ".join(s.text.strip() for s in segments).strip()
     t_infer = time.perf_counter() - t1
 

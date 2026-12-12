@@ -6,6 +6,7 @@ import { BigButton } from "@/components/BigButton";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PageShell } from "@/components/PageShell";
 import { useRequireSession, type Profile, type UserSettings } from "@/hooks/useRequireSession";
+import { loadAiConfig } from "@/lib/config";
 import { supabase } from "@/lib/supabase";
 import { speak } from "@/lib/tts";
 
@@ -32,6 +33,9 @@ function PengaturanContent({
   const [saveNotice, setSaveNotice] = useState("");
   const [confirmStep, setConfirmStep] = useState<0 | 1 | 2>(0);
   const [deleting, setDeleting] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
+  const [claimInput, setClaimInput] = useState("");
+  const [recoveryMsg, setRecoveryMsg] = useState("");
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -76,6 +80,55 @@ function PengaturanContent({
     setConfirmStep(0);
     speak("Seluruh data telah dihapus.");
     router.replace("/daftar");
+  }
+
+  async function handleCreateRecovery() {
+    setRecoveryMsg("");
+    try {
+      const [{ httpUrl }, { data: sessionData }] = await Promise.all([
+        loadAiConfig(),
+        supabase.auth.getSession(),
+      ]);
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Sesi tidak valid");
+      const res = await fetch(`${httpUrl.replace(/\/$/, "")}/api/recovery/create`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail || "Gagal membuat kode pemulihan.");
+      setRecoveryCode(body.code);
+      setRecoveryMsg("Kode pemulihan dibuat. Simpan sekarang, hanya tampil sekali.");
+      speak(`Kode pemulihan Anda: ${String(body.code).split("-").join(" ")}`);
+    } catch (err) {
+      setRecoveryMsg(err instanceof Error ? err.message : "Gagal membuat kode pemulihan.");
+    }
+  }
+
+  async function handleClaimRecovery() {
+    setRecoveryMsg("");
+    try {
+      const [{ httpUrl }, { data: sessionData }] = await Promise.all([
+        loadAiConfig(),
+        supabase.auth.getSession(),
+      ]);
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Sesi tidak valid");
+      const res = await fetch(`${httpUrl.replace(/\/$/, "")}/api/recovery/claim`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ code: claimInput }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail || "Gagal memulihkan akun.");
+      setRecoveryMsg("Akun dipulihkan. Muat ulang halaman untuk melihat data Anda.");
+      speak("Akun dipulihkan.");
+    } catch (err) {
+      setRecoveryMsg(err instanceof Error ? err.message : "Gagal memulihkan akun.");
+    }
   }
 
   return (
@@ -172,6 +225,46 @@ function PengaturanContent({
         <p aria-live="polite" className="min-h-[24px] text-sm font-bold text-success">
           {saveNotice}
         </p>
+      </section>
+
+      <section aria-label="Pemulihan akun" className="flex flex-col gap-3 rounded-xl bg-surface p-4">
+        <h2 className="text-lg font-extrabold text-text">Pemulihan akun (ganti ponsel)</h2>
+        <BigButton variant="secondary" onClick={handleCreateRecovery}>
+          Buat kode pemulihan
+        </BigButton>
+        {recoveryCode && (
+          <div className="rounded-lg border-2 border-primary bg-bg p-3 text-center">
+            <p className="font-mono text-xl font-extrabold text-primary">{recoveryCode}</p>
+            <button
+              type="button"
+              onClick={() => navigator.clipboard?.writeText(recoveryCode)}
+              className="mt-2 min-h-[48px] w-full rounded-lg border border-text-muted font-bold text-text cursor-pointer"
+            >
+              Salin kode
+            </button>
+          </div>
+        )}
+        <div className="flex flex-col gap-2 border-t border-text-muted/30 pt-3">
+          <label htmlFor="claim-code" className="text-sm font-bold text-text">
+            Punya kode dari ponsel lama?
+          </label>
+          <input
+            id="claim-code"
+            type="text"
+            value={claimInput}
+            onChange={(e) => setClaimInput(e.target.value)}
+            placeholder="ABCD-EFGH-JKLM"
+            className="min-h-[48px] rounded-lg border-2 border-text-muted bg-bg px-3 py-2 font-mono text-base text-text"
+          />
+          <BigButton variant="secondary" onClick={handleClaimRecovery}>
+            Pulihkan akun
+          </BigButton>
+        </div>
+        {recoveryMsg && (
+          <p role="status" className="text-sm font-bold text-text">
+            {recoveryMsg}
+          </p>
+        )}
       </section>
 
       <BigButton

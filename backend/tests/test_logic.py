@@ -1,9 +1,11 @@
 import asyncio
 
 from app.core.schemas import FrameMessage
+from app.logic.deteksi_nama import is_user_called
 from app.logic.filter_ulang import RepeatFilter
-from app.logic.kalimat_id import susun_kalimat
+from app.logic.kalimat_id import ringkas_sekitar, susun_kalimat
 from app.logic.label_id import LABEL_ID
+from app.logic.pelacak_pembicara import SessionSpeakerTracker
 from app.logic.posisi_jarak import Box, jarak, posisi
 from app.logic.prioritas_bahaya import is_danger, urutkan
 from app.ws.tunanetra import LatestFrameSlot
@@ -71,3 +73,37 @@ def test_frame_dropper_keeps_only_latest():
 def test_trim_overlap():
     assert trim_overlap("baik kita mulai", "kita mulai dari bab satu") == "dari bab satu"
     assert trim_overlap("halo semua", "selamat pagi") == "selamat pagi"
+
+
+def test_speaker_tracker_clusters_and_inherits():
+    tracker = SessionSpeakerTracker(cluster_threshold=0.8, min_segment_s=0.8)
+    assert tracker.assign([1.0, 0.0, 0.0], 2.0) == "Pembicara 1"
+    assert tracker.assign([0.99, 0.05, 0.0], 2.0) == "Pembicara 1"
+    assert tracker.assign([0.0, 1.0, 0.0], 2.0) == "Pembicara 2"
+    # segmen pendek (< 0.8s) mewarisi pembicara sebelumnya
+    assert tracker.assign([1.0, 0.0, 0.0], 0.4) == "Pembicara 2"
+
+
+def test_speaker_tracker_matches_registered():
+    tracker = SessionSpeakerTracker(
+        match_threshold=0.70,
+        registered=[("sp-1", "Pak Bambang", [1.0, 0.0, 0.0])],
+    )
+    label, sp_id = tracker.assign_with_id([0.95, 0.1, 0.0], 2.0)
+    assert label == "Pak Bambang"
+    assert sp_id == "sp-1"
+
+
+def test_ringkas_sekitar():
+    assert "Belum ada objek" in ringkas_sekitar([])
+    hasil = ringkas_sekitar([mk("chair", "kanan", "jauh", 0.9, False), mk("motorcycle", "kiri", "dekat", 0.87, True)])
+    assert "2 objek utama" in hasil
+    assert "bahaya" in hasil
+
+
+def test_is_user_called():
+    assert is_user_called("Halo, Maulana tolong lihat ini", "Maulana Syafikh") is True
+    assert is_user_called("Halo Maulana, silakan masuk", "Maulana Syafikh") is False
+    assert is_user_called("Maulana Syafikh silakan maju!", "Maulana Syafikh") is True
+    assert is_user_called("Awas ada kebakaran di lantai dua", "Budi") is True
+    assert is_user_called("Selamat pagi semuanya", "Budi") is False
