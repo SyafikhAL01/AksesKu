@@ -116,6 +116,8 @@ async def ws_tunarungu(ws: WebSocket) -> None:
         speaker_buf = b""
         prev_text = ""
         elapsed_ms = 0
+        chunk_idx = 0
+        last_speaker: tuple[str, str | None] = ("Pembicara 1", None)
 
         while True:
             raw_msg = await ws.receive_text()
@@ -151,26 +153,29 @@ async def ws_tunarungu(ws: WebSocket) -> None:
             prev_tail = pcm_chunk[-tail_bytes_len:] if len(pcm_chunk) > tail_bytes_len else pcm_chunk
             speaker_buf = (speaker_buf + pcm_chunk)[-speaker_win_len:]
 
-            # Jalankan STT (potongan cepat) dan ekstraksi voiceprint (jendela 6 detik utuh) secara paralel
-            raw_text, emb = await asyncio.gather(
-                asyncio.to_thread(whisper_stt.transcribe_pcm16, combined, audio_msg.sample_rate),
-                asyncio.to_thread(diarization.extract_embedding, speaker_buf, audio_msg.sample_rate),
-            )
-            # audio mentah tidak pernah disimpan (NF-11)
-            del combined, pcm_chunk
-
+            # Jalankan Whisper penuh di semua core CPU tanpa berebut dengan pyannote setiap potongan;
+            # sesuai PRD 8.6, jalankan pyannote tiap potongan kedua agar tunda tetap rendah.
+            chunk_idx += 1
+            raw_text = await asyncio.to_thread(whisper_stt.transcribe_pcm16, combined, audio_msg.sample_rate)
             clean_text = trim_overlap(prev_text, raw_text)
             if not clean_text:
+                del combined, pcm_chunk
                 continue
             prev_text = raw_text
 
-            speaker_label, speaker_id = tracker.assign_with_id(emb, chunk_s)
-            log.info(
-                "tunarungu speaker=%s sim=%.3f registered=%d",
-                speaker_label,
-                tracker.last_similarity,
-                len(registered),
-            )
+            if chunk_idx == 1 or chunk_idx % 2 == 0:
+                emb = await asyncio.to_thread(diarization.extract_embedding, speaker_buf, audio_msg.sample_rate)
+                last_speaker = tracker.assign_with_id(emb, chunk_s)
+                log.info(
+                    "tunarungu speaker=%s sim=%.3f registered=%d",
+                    last_speaker[0],
+                    tracker.last_similarity,
+                    len(registered),
+                )
+            # audio mentah tidak pernah disimpan (NF-11)
+            del combined, pcm_chunk
+
+            speaker_label, speaker_id = last_speaker
             called = is_user_called(clean_text, display_name, settings.alert_keywords)
             await kirim(
                 ws,

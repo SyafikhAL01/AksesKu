@@ -23,9 +23,16 @@ HALLUCINATION_PHRASES = {
 
 def load() -> None:
     global _model
+    import os
+
     from faster_whisper import WhisperModel
 
-    _model = WhisperModel(settings.whisper_model, device="cpu", compute_type="int8")
+    _model = WhisperModel(
+        settings.whisper_model,
+        device="cpu",
+        compute_type="int8",
+        cpu_threads=max(4, os.cpu_count() or 4),
+    )
 
 
 def is_ready() -> bool:
