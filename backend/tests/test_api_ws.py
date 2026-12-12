@@ -130,7 +130,7 @@ def test_ws_tunanetra_auth_start_frame_stop(monkeypatch):
             det = ws.receive_json()
             assert det["type"] == "detections"
             assert det["seq"] == 1
-            assert det["sentence"] == "Ada kursi di kiri, jauh."
+            assert det["sentence"] == "Ada kursi di kiri, jauh, sekitar 4 meter."
             ws.send_json({"type": "stop"})
 
 

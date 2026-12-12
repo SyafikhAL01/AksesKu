@@ -8,12 +8,13 @@ import { PageShell } from "@/components/PageShell";
 import { ServerStatus } from "@/components/ServerStatus";
 import { useAiSocket } from "@/hooks/useAiSocket";
 import { useCamera } from "@/hooks/useCamera";
+import { useMotion } from "@/hooks/useMotion";
 import { useRequireSession, type Profile, type UserSettings } from "@/hooks/useRequireSession";
 import { useSpeech } from "@/hooks/useSpeech";
 import { DANGER_PATTERN, useVibrate } from "@/hooks/useVibrate";
 import { useVoiceCommand } from "@/hooks/useVoiceCommand";
 import { useWarmup } from "@/hooks/useWarmup";
-import type { ServerMessage } from "@/lib/protocol";
+import type { DetectedItem, ServerMessage } from "@/lib/protocol";
 import { supabase } from "@/lib/supabase";
 
 function TunanetraContent({
@@ -31,9 +32,11 @@ function TunanetraContent({
   const [powerSaver, setPowerSaver] = useState(false);
   const [targetLabel, setTargetLabel] = useState("");
   const [lastLogId, setLastLogId] = useState<string | null>(null);
+  const [detectedItems, setDetectedItems] = useState<DetectedItem[]>([]);
   const [flagNotice, setFlagNotice] = useState<string | null>(null);
   const [lastSentence, setLastSentence] = useState("Tekan Mulai untuk mengenali objek sekitar.");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const motionState = useMotion(running);
 
   // TN-14: otomatis aktif bila Battery Status API tersedia dan baterai < 20%
   useEffect(() => {
@@ -51,6 +54,7 @@ function TunanetraContent({
     (msg: ServerMessage) => {
       if (msg.type === "detections") {
         const hasDanger = msg.items.some((i) => i.danger);
+        setDetectedItems(msg.items);
         setLastSentence(msg.sentence);
         setLastLogId(msg.log_id ?? null);
         setFlagNotice(null);
@@ -169,6 +173,7 @@ function TunanetraContent({
     stopCamera();
     stopSpeech();
     setRunning(false);
+    setDetectedItems([]);
     setLastSentence("Deteksi dihentikan.");
     speak("Deteksi dihentikan.");
   }
@@ -195,11 +200,13 @@ function TunanetraContent({
   if (running) {
     return (
       <div className="relative z-10 flex min-h-[calc(100dvh-2rem)] flex-col justify-between">
-        <CameraView videoRef={videoRef} active={cameraActive} fullScreen />
+        <CameraView videoRef={videoRef} active={cameraActive} fullScreen items={detectedItems} />
 
         <header className="relative z-10 flex items-center justify-between gap-3 rounded-2xl bg-bg/55 px-4 py-2 backdrop-blur-md">
           <h1 className="text-lg font-extrabold text-text">Mode Tunanetra</h1>
-          <span className="text-xs font-bold text-text-muted">{socketStatus}</span>
+          <span className="text-xs font-bold text-text-muted">
+            {motionState === "bergerak" ? "Bergerak" : "Diam"} · {socketStatus}
+          </span>
         </header>
 
         <div className="relative z-10 mt-auto flex flex-col gap-3 pb-2">

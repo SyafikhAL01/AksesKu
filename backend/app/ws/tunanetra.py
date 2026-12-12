@@ -20,7 +20,7 @@ from app.logic.kalimat_id import (
     ringkas_sekitar,
     susun_kalimat,
 )
-from app.logic.posisi_jarak import Box, jarak, posisi
+from app.logic.posisi_jarak import Box, jarak, perkiraan_meter, posisi
 from app.logic.prioritas_bahaya import is_danger, urutkan
 from app.services import camera_quality, ocr, yolo_detector
 
@@ -222,31 +222,46 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                     )
 
                 if not dets:
-                    # Fallback aman bila ada deteksi keyakinan rendah (belum pasti jenisnya)
-                    if (
-                        len(semua) == 1
-                        and sekarang - last_speak >= SPEAK_COOLDOWN_S
-                    ):
-                        d0 = semua[0]
+                    # Fallback aman bila ada deteksi cukup jelas (conf >= 0.35) & masuk jangkauan <= 5 m
+                    kandidat = [d for d in semua if d["confidence"] >= 0.35]
+                    if len(kandidat) >= 1 and sekarang - last_speak >= SPEAK_COOLDOWN_S:
+                        d0 = max(kandidat, key=lambda d: d["confidence"])
                         x1, y1, x2, y2 = d0["box"]
                         b0 = Box(x1, y1, x2, y2)
-                        pos0 = posisi(b0, frame.w)
-                        dist0 = jarak(b0, frame.w, frame.h, settings.near_area_ratio, settings.mid_area_ratio)
-                        last_speak = sekarang
-                        await kirim(
-                            ws,
-                            type="detections",
-                            seq=frame.seq,
-                            items=[],
-                            sentence=f"Ada objek di {pos0}, {dist0}.",
-                            speak=True,
-                        )
+                        m0 = perkiraan_meter(b0, frame.w, frame.h)
+                        if m0 is not None:
+                            pos0 = posisi(b0, frame.w)
+                            dist0 = jarak(b0, frame.w, frame.h, settings.near_area_ratio, settings.mid_area_ratio)
+                            m_str = str(int(m0)) if float(m0).is_integer() else str(m0).replace(".", ",")
+                            last_speak = sekarang
+                            await kirim(
+                                ws,
+                                type="detections",
+                                seq=frame.seq,
+                                items=[
+                                    {
+                                        "label": "objek",
+                                        "confidence": d0["confidence"],
+                                        "position": pos0,
+                                        "distance": dist0,
+                                        "meters": m0,
+                                        "danger": False,
+                                        "box": [x1 / frame.w, y1 / frame.h, x2 / frame.w, y2 / frame.h],
+                                    }
+                                ],
+                                sentence=f"Ada objek di {pos0}, {dist0}, sekitar {m_str} meter.",
+                                speak=True,
+                            )
                     continue
 
                 items = []
                 for d in dets:
                     x1, y1, x2, y2 = d["box"]
                     b = Box(x1, y1, x2, y2)
+                    meters = perkiraan_meter(b, frame.w, frame.h)
+                    # Cek masuk jangkauan <= 5 meter sebelum dibacakan
+                    if meters is None:
+                        continue
                     pos = posisi(b, frame.w)
                     dist = jarak(b, frame.w, frame.h, settings.near_area_ratio, settings.mid_area_ratio)
                     items.append(
@@ -255,9 +270,13 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                             "confidence": d["confidence"],
                             "position": pos,
                             "distance": dist,
+                            "meters": meters,
                             "danger": is_danger(d["label"], pos, dist),
+                            "box": [x1 / frame.w, y1 / frame.h, x2 / frame.w, y2 / frame.h],
                         }
                     )
+                if not items:
+                    continue
 
                 # Simpan daftar terbaru untuk ringkasan sekitar (TN-11)
                 ordered = urutkan(items)

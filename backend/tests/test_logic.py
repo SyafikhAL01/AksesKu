@@ -6,7 +6,7 @@ from app.logic.filter_ulang import RepeatFilter
 from app.logic.kalimat_id import ringkas_sekitar, susun_kalimat
 from app.logic.label_id import LABEL_ID
 from app.logic.pelacak_pembicara import SessionSpeakerTracker
-from app.logic.posisi_jarak import Box, jarak, posisi
+from app.logic.posisi_jarak import Box, jarak, perkiraan_meter, posisi
 from app.logic.prioritas_bahaya import is_danger, urutkan
 from app.ws.tunanetra import LatestFrameSlot
 from app.ws.tunarungu import trim_overlap
@@ -22,15 +22,20 @@ def test_posisi():
     assert posisi(Box(500, 0, 600, 100), 640) == "kanan"
 
 
-def test_jarak():
+def test_jarak_dan_meter():
     assert jarak(Box(0, 0, 300, 300), 640, 480) == "dekat"
     assert jarak(Box(0, 0, 150, 150), 640, 480) == "sedang"
     assert jarak(Box(0, 0, 50, 50), 640, 480) == "jauh"
+    assert perkiraan_meter(Box(0, 0, 300, 300), 640, 480) == 1.0
+    assert perkiraan_meter(Box(0, 0, 150, 150), 640, 480) == 3.0
+    assert perkiraan_meter(Box(0, 0, 20, 20), 640, 480) is None  # di luar jangkauan > 5 m
 
 
 def test_bahaya_dan_urutan():
     assert is_danger("motorcycle", "kiri", "dekat")
     assert is_danger("chair", "tengah", "dekat")
+    assert not is_danger("cup", "tengah", "dekat")
+    assert not is_danger("laptop", "tengah", "dekat")
     assert not is_danger("chair", "kiri", "dekat")
     assert not is_danger("car", "kiri", "jauh")
     hasil = urutkan([mk("chair", "kanan", "jauh", 0.9, False), mk("motorcycle", "kiri", "dekat", 0.87, True)])

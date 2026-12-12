@@ -25,6 +25,8 @@ export interface DetectedItem {
   position: Position;
   distance: Distance;
   danger: boolean;
+  meters?: number;
+  box?: [number, number, number, number];
 }
 
 export type NoticeCode = "image_unclear" | "low_light" | "blurry" | "covered" | "no_text";

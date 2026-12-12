@@ -4,7 +4,12 @@ from .label_id import nama
 
 
 def frasa(item: dict) -> str:
-    return f"{nama(item['label'])} di {item['position']}, {item['distance']}"
+    base = f"{nama(item['label'])} di {item['position']}, {item['distance']}"
+    meters = item.get("meters")
+    if meters is not None:
+        m_str = str(int(meters)) if float(meters).is_integer() else str(meters).replace(".", ",")
+        return f"{base}, sekitar {m_str} meter"
+    return base
 
 
 def susun_kalimat(items: list[dict], max_items: int = 3) -> str:
