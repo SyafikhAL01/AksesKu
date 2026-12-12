@@ -53,13 +53,13 @@ function TunanetraContent({
   const handleServerMessage = useCallback(
     (msg: ServerMessage) => {
       if (msg.type === "detections") {
-        const hasDanger = msg.items.some((i) => i.danger);
         setDetectedItems(msg.items);
-        setLastSentence(msg.sentence);
-        setLastLogId(msg.log_id ?? null);
-        setFlagNotice(null);
-        if (hasDanger) vibrate(DANGER_PATTERN);
-        if (msg.speak) {
+        if (msg.speak && msg.sentence) {
+          const hasDanger = msg.items.some((i) => i.danger);
+          setLastSentence(msg.sentence);
+          setLastLogId(msg.log_id ?? null);
+          setFlagNotice(null);
+          if (hasDanger) vibrate(DANGER_PATTERN);
           speak(msg.sentence, { interrupt: hasDanger });
         }
       } else if (msg.type === "info") {
@@ -90,9 +90,9 @@ function TunanetraContent({
     },
   });
 
-  const camFps = powerSaver ? 2 : 3;
-  const camWidth = powerSaver ? 320 : 480;
-  const camQuality = powerSaver ? 0.5 : 0.6;
+  const camFps = powerSaver ? 2 : 4;
+  const camWidth = powerSaver ? 320 : 416;
+  const camQuality = powerSaver ? 0.5 : 0.55;
 
   const { videoRef, active: cameraActive, error: cameraError, startCamera, stopCamera } = useCamera({
     fps: camFps,
@@ -160,8 +160,8 @@ function TunanetraContent({
 
     supabase.from("profiles").update({ last_mode: "tunanetra" }).eq("id", profile.id).then();
     connect({
-      confidence_threshold: 0.5,
-      fps: 3,
+      confidence_threshold: 0.4,
+      fps: camFps,
       target_label: targetLabel.trim() || null,
     });
     setRunning(true);

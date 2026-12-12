@@ -222,9 +222,9 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                     )
 
                 if not dets:
-                    # Fallback aman bila ada deteksi cukup jelas (conf >= 0.35) & masuk jangkauan <= 5 m
-                    kandidat = [d for d in semua if d["confidence"] >= 0.35]
-                    if len(kandidat) >= 1 and sekarang - last_speak >= SPEAK_COOLDOWN_S:
+                    # Fallback aman bila ada deteksi keyakinan rendah (0.28..conf) & masuk jangkauan <= 5 m
+                    kandidat = [d for d in semua if d["confidence"] >= 0.28]
+                    if len(kandidat) >= 1:
                         d0 = max(kandidat, key=lambda d: d["confidence"])
                         x1, y1, x2, y2 = d0["box"]
                         b0 = Box(x1, y1, x2, y2)
@@ -233,14 +233,16 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                             pos0 = posisi(b0, frame.w)
                             dist0 = jarak(b0, frame.w, frame.h, settings.near_area_ratio, settings.mid_area_ratio)
                             m_str = str(int(m0)) if float(m0).is_integer() else str(m0).replace(".", ",")
-                            last_speak = sekarang
+                            should_speak = sekarang - last_speak >= SPEAK_COOLDOWN_S
+                            if should_speak:
+                                last_speak = sekarang
                             await kirim(
                                 ws,
                                 type="detections",
                                 seq=frame.seq,
                                 items=[
                                     {
-                                        "label": "objek",
+                                        "label": d0["label"],
                                         "confidence": d0["confidence"],
                                         "position": pos0,
                                         "distance": dist0,
@@ -250,8 +252,10 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                                     }
                                 ],
                                 sentence=f"Ada objek di {pos0}, {dist0}, sekitar {m_str} meter.",
-                                speak=True,
+                                speak=should_speak,
                             )
+                    else:
+                        await kirim(ws, type="detections", seq=frame.seq, items=[], sentence="", speak=False)
                     continue
 
                 items = []
@@ -276,6 +280,7 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                         }
                     )
                 if not items:
+                    await kirim(ws, type="detections", seq=frame.seq, items=[], sentence="", speak=False)
                     continue
 
                 # Simpan daftar terbaru untuk ringkasan sekitar (TN-11)
@@ -287,33 +292,29 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                     ordered = [i for i in ordered if i["label"] == target_label or i["danger"]]
 
                 # TN-04 (urutkan bahaya dulu) lalu TN-06 (filter pengulangan)
-                items = filtr.apply(ordered)
-                if not items:
-                    continue
+                filtered = filtr.apply(ordered)
+                terpilih = (filtered or ordered)[: settings.max_items_per_sentence]
+                has_danger = any(i["danger"] for i in terpilih)
+                should_speak = bool(filtered) and (has_danger or sekarang - last_speak >= SPEAK_COOLDOWN_S)
 
-                has_danger = any(i["danger"] for i in items[: settings.max_items_per_sentence])
-                if not has_danger and sekarang - last_speak < SPEAK_COOLDOWN_S:
-                    continue
-
-                terpilih = items[: settings.max_items_per_sentence]
                 kalimat = susun_kalimat(terpilih, settings.max_items_per_sentence)
-                if not kalimat:
-                    continue
+                log_id: str | None = None
+                if should_speak and kalimat:
+                    last_speak = sekarang
+                    log_id = await db.add_detection_log(
+                        session_id,
+                        kalimat,
+                        terpilih,
+                        has_danger=has_danger,
+                    )
 
-                last_speak = sekarang
-                log_id = await db.add_detection_log(
-                    session_id,
-                    kalimat,
-                    terpilih,
-                    has_danger=has_danger,
-                )
                 await kirim(
                     ws,
                     type="detections",
                     seq=frame.seq,
-                    items=terpilih,
+                    items=ordered[:5],
                     sentence=kalimat,
-                    speak=True,
+                    speak=should_speak and bool(kalimat),
                     log_id=log_id,
                 )
 
