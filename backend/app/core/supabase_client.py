@@ -29,9 +29,33 @@ class SupabaseDatabase:
 
     async def create_transcript(self, user_id: str, mode: str) -> str:
         def _insert() -> str:
+            from datetime import UTC, datetime, timedelta
+
+            client = _get_client()
+            # 1. Hapus sesi yang melewati batas hari retensi (cascade ke lines & logs)
+            if settings.transcript_retention_days > 0:
+                cutoff = (
+                    datetime.now(UTC) - timedelta(days=settings.transcript_retention_days)
+                ).isoformat()
+                client.table("transcripts").delete().eq("user_id", user_id).lt("started_at", cutoff).execute()
+
+            # 2. Batasi jumlah sesi tersimpan per pengguna agar database tidak membengkak
+            if settings.max_transcripts_per_user > 0:
+                existing = (
+                    client.table("transcripts")
+                    .select("id")
+                    .eq("user_id", user_id)
+                    .order("started_at", desc=True)
+                    .execute()
+                )
+                rows = list(existing.data or [])
+                keep = max(0, settings.max_transcripts_per_user - 1)
+                if len(rows) > keep:
+                    old_ids = [r["id"] for r in rows[keep:]]
+                    client.table("transcripts").delete().in_("id", old_ids).execute()
+
             res = (
-                _get_client()
-                .table("transcripts")
+                client.table("transcripts")
                 .insert({"user_id": user_id, "mode": mode})
                 .execute()
             )

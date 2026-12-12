@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     yolo_weights: str | None = None
     yolo_money_weights: str | None = None
     max_sessions: int = 3
+    transcript_retention_days: int = 7
+    max_transcripts_per_user: int = 20
     allowed_origins: str = ""
 
     conf_threshold: float = 0.5
