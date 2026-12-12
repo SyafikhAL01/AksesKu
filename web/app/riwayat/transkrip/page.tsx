@@ -113,6 +113,42 @@ export default function RiwayatTranskripPage() {
     setStatusMsg("Sesi berhasil dihapus.");
   }
 
+  function formatOpenedText(): string {
+    if (!opened) return "";
+    if (opened.mode === "tunarungu") {
+      return lines.map((l) => `[${formatOffset(l.offset_ms)}] ${l.speaker_label}: ${l.text}`).join("\n");
+    }
+    return detections
+      .map((d) => `${d.is_danger ? "[BAHAYA] " : ""}${d.sentence}`)
+      .join("\n");
+  }
+
+  async function copyOpened() {
+    const text = formatOpenedText();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatusMsg("Transkrip disalin ke papan klip.");
+    } catch {
+      setStatusMsg("Gagal menyalin otomatis.");
+    }
+  }
+
+  function downloadOpened() {
+    const text = formatOpenedText();
+    if (!text) return;
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const filename = `transkrip-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.txt`;
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   if (loading || !profile) {
     return (
       <PageShell title="Riwayat Transkrip">
@@ -184,6 +220,24 @@ export default function RiwayatTranskripPage() {
           <h2 className="text-lg font-extrabold text-primary">
             Isi Sesi ({opened.mode === "tunanetra" ? "Tunanetra" : "Tunarungu"})
           </h2>
+          {(lines.length > 0 || detections.length > 0) && (
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={copyOpened}
+                className="min-h-[48px] rounded-lg border-2 border-text-muted bg-bg px-3 py-2 font-bold text-text cursor-pointer"
+              >
+                Salin
+              </button>
+              <button
+                type="button"
+                onClick={downloadOpened}
+                className="min-h-[48px] rounded-lg border-2 border-text-muted bg-bg px-3 py-2 font-bold text-text cursor-pointer"
+              >
+                Unduh .txt
+              </button>
+            </div>
+          )}
           {opened.mode === "tunarungu" ? (
             lines.length === 0 ? (
               <p className="text-text-muted">Tidak ada baris ucapan.</p>

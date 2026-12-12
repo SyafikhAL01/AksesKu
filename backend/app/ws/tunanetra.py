@@ -155,6 +155,13 @@ async def ws_tunanetra(ws: WebSocket) -> None:
                         summary_text = ringkas_sekitar(last_items)
                         await kirim(ws, type="info", kind="summary", text=summary_text, speak=True)
                         continue
+                    if cmd_name == "money":
+                        if not last_jpeg:
+                            await kirim(ws, type="info", kind="money", text="Tidak yakin, arahkan kamera lebih dekat.", speak=True)
+                        else:
+                            money_text = await asyncio.to_thread(yolo_detector.detect_money, last_jpeg)
+                            await kirim(ws, type="info", kind="money", text=money_text, speak=True)
+                        continue
                     await kirim(ws, type="error", code="bad_message", message="Perintah tidak dikenal.")
                     continue
                 if tipe != "frame":
