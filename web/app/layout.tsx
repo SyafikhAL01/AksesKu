@@ -14,7 +14,7 @@ export default function RootLayout({
   return (
     <html lang="id">
       <body className="bg-bg text-text antialiased">
-        <div className="mx-auto min-h-dvh w-full max-w-[430px] px-4 py-4">
+        <div className="mx-auto min-h-dvh w-full max-w-[430px] px-4 py-4 sm:max-w-[600px] md:max-w-[768px] lg:max-w-[900px]">
           {children}
         </div>
       </body>

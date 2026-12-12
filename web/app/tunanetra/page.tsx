@@ -193,151 +193,160 @@ function TunanetraContent({
   }
 
   return (
-    <PageShell title="Mode Tunanetra">
-      <ServerStatus status={healthStatus} onRetry={retryHealth} />
+    <div className="relative z-10 flex min-h-[calc(100dvh-2rem)] flex-col justify-between gap-4">
+      <CameraView videoRef={videoRef} active={cameraActive} fullScreen />
 
-      <BigButton size="large" onClick={handleToggle}>
-        {running ? "Berhenti" : "Mulai"}
-      </BigButton>
+      <div className="relative z-10 flex flex-col gap-3 rounded-2xl bg-bg/85 p-3 backdrop-blur-sm">
+        <PageShell title="Mode Tunanetra">
+          <ServerStatus status={healthStatus} onRetry={retryHealth} />
 
-      <section
-        aria-live="polite"
-        className="min-h-[84px] rounded-xl border-2 border-primary bg-surface p-4 text-lg font-bold text-text"
-      >
-        {lastSentence}
-      </section>
+          <section
+            aria-live="polite"
+            className="min-h-[84px] rounded-xl border-2 border-primary bg-surface/95 p-4 text-lg font-bold text-text shadow-md"
+          >
+            {lastSentence}
+          </section>
 
-      {(cameraError || errorMsg) && (
-        <p role="alert" className="rounded-xl border-2 border-danger bg-surface p-3 font-bold text-danger">
-          {cameraError || errorMsg}
+          {(cameraError || errorMsg) && (
+            <p role="alert" className="rounded-xl border-2 border-danger bg-surface/95 p-3 font-bold text-danger">
+              {cameraError || errorMsg}
+            </p>
+          )}
+        </PageShell>
+      </div>
+
+      <div className="relative z-10 flex flex-col gap-3 rounded-2xl bg-bg/85 p-3 backdrop-blur-sm">
+        <BigButton size="large" onClick={handleToggle}>
+          {running ? "Berhenti" : "Mulai"}
+        </BigButton>
+
+        <p className="text-center text-xs text-text-muted">
+          Status koneksi AI: {socketStatus}
+          {voiceCmdSupported ? ' · Ucapkan "mulai" atau "berhenti"' : ""}
         </p>
-      )}
 
-      <p className="text-sm text-text-muted">Status koneksi AI: {socketStatus}</p>
-
-      <section aria-label="Pengaturan cepat suara" className="flex flex-col gap-3 rounded-xl bg-surface p-4">
-        <div className="flex items-center justify-between gap-3">
-          <span className="font-bold">Kecepatan: {rate.toFixed(1)}</span>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              aria-label="Kurangi kecepatan suara"
-              onClick={() => updateQuickAudio(rate - 0.1, volume)}
-              className="min-h-[48px] min-w-[48px] rounded-lg border-2 border-text-muted font-bold cursor-pointer"
-            >
-              -
-            </button>
-            <button
-              type="button"
-              aria-label="Tambah kecepatan suara"
-              onClick={() => updateQuickAudio(rate + 0.1, volume)}
-              className="min-h-[48px] min-w-[48px] rounded-lg border-2 border-text-muted font-bold cursor-pointer"
-            >
-              +
-            </button>
+        <section aria-label="Pengaturan cepat suara" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex items-center justify-between gap-2 rounded-xl bg-surface/90 p-3">
+            <span className="text-sm font-bold">Kecepatan: {rate.toFixed(1)}</span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                aria-label="Kurangi kecepatan suara"
+                onClick={() => updateQuickAudio(rate - 0.1, volume)}
+                className="min-h-[48px] min-w-[48px] rounded-lg border-2 border-text-muted font-bold cursor-pointer"
+              >
+                -
+              </button>
+              <button
+                type="button"
+                aria-label="Tambah kecepatan suara"
+                onClick={() => updateQuickAudio(rate + 0.1, volume)}
+                className="min-h-[48px] min-w-[48px] rounded-lg border-2 border-text-muted font-bold cursor-pointer"
+              >
+                +
+              </button>
+            </div>
           </div>
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <span className="font-bold">Volume: {volume.toFixed(1)}</span>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              aria-label="Kurangi volume suara"
-              onClick={() => updateQuickAudio(rate, volume - 0.1)}
-              className="min-h-[48px] min-w-[48px] rounded-lg border-2 border-text-muted font-bold cursor-pointer"
-            >
-              -
-            </button>
-            <button
-              type="button"
-              aria-label="Tambah volume suara"
-              onClick={() => updateQuickAudio(rate, volume + 0.1)}
-              className="min-h-[48px] min-w-[48px] rounded-lg border-2 border-text-muted font-bold cursor-pointer"
-            >
-              +
-            </button>
+          <div className="flex items-center justify-between gap-2 rounded-xl bg-surface/90 p-3">
+            <span className="text-sm font-bold">Volume: {volume.toFixed(1)}</span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                aria-label="Kurangi volume suara"
+                onClick={() => updateQuickAudio(rate, volume - 0.1)}
+                className="min-h-[48px] min-w-[48px] rounded-lg border-2 border-text-muted font-bold cursor-pointer"
+              >
+                -
+              </button>
+              <button
+                type="button"
+                aria-label="Tambah volume suara"
+                onClick={() => updateQuickAudio(rate, volume + 0.1)}
+                className="min-h-[48px] min-w-[48px] rounded-lg border-2 border-text-muted font-bold cursor-pointer"
+              >
+                +
+              </button>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <section aria-label="Alat bantu lanjutan" className="flex flex-col gap-3 rounded-xl bg-surface p-4">
-        <div className="flex flex-col gap-2">
-          <label htmlFor="target-label" className="text-sm font-bold text-text">
-            Cari objek tertentu (opsional, contoh: bottle, chair, cell phone)
-          </label>
-          <input
-            id="target-label"
-            type="text"
-            value={targetLabel}
-            onChange={(e) => setTargetLabel(e.target.value)}
-            placeholder="Kosongkan untuk semua objek"
-            className="min-h-[48px] rounded-lg border-2 border-text-muted bg-bg px-3 py-2 text-base text-text"
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            disabled={!running}
-            onClick={() => send({ type: "command", name: "ocr" })}
-            className="min-h-[48px] rounded-lg border-2 border-text-muted bg-bg px-3 py-2 font-bold text-text disabled:opacity-50 cursor-pointer"
+        <details className="rounded-xl bg-surface/90 p-3">
+          <summary className="min-h-[48px] flex cursor-pointer items-center font-bold text-text">
+            Alat bantu lanjutan (Cari objek, OCR, Hemat baterai, Tandai)
+          </summary>
+          <div className="mt-3 flex flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="target-label" className="text-xs font-bold text-text-muted">
+                Cari objek tertentu (contoh: bottle, chair, cell phone)
+              </label>
+              <input
+                id="target-label"
+                type="text"
+                value={targetLabel}
+                onChange={(e) => setTargetLabel(e.target.value)}
+                placeholder="Kosongkan untuk semua objek"
+                className="min-h-[48px] rounded-lg border-2 border-text-muted bg-bg px-3 py-2 text-base text-text"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={!running}
+                onClick={() => send({ type: "command", name: "ocr" })}
+                className="min-h-[48px] rounded-lg border-2 border-text-muted bg-bg px-3 py-2 font-bold text-text disabled:opacity-50 cursor-pointer"
+              >
+                Baca teks
+              </button>
+              <button
+                type="button"
+                disabled={!running}
+                onClick={() => send({ type: "command", name: "summary" })}
+                className="min-h-[48px] rounded-lg border-2 border-text-muted bg-bg px-3 py-2 font-bold text-text disabled:opacity-50 cursor-pointer"
+              >
+                Ringkas sekitar
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                aria-pressed={powerSaver}
+                onClick={() => setPowerSaver((p) => !p)}
+                className={`min-h-[48px] rounded-lg border-2 px-3 py-2 font-bold cursor-pointer ${
+                  powerSaver ? "border-primary bg-primary text-primary-text" : "border-text-muted bg-bg text-text"
+                }`}
+              >
+                {powerSaver ? "Hemat baterai: ON" : "Hemat baterai: OFF"}
+              </button>
+              <button
+                type="button"
+                disabled={!lastLogId}
+                onClick={handleFlagWrong}
+                className="min-h-[48px] rounded-lg border-2 border-danger bg-bg px-3 py-2 font-bold text-danger disabled:opacity-50 cursor-pointer"
+              >
+                Tandai salah
+              </button>
+            </div>
+            {flagNotice && (
+              <p role="status" className="text-sm font-bold text-success">
+                {flagNotice}
+              </p>
+            )}
+          </div>
+        </details>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <BigButton size="normal" variant="danger" onClick={handleEmergency}>
+            Darurat (Kirim Lokasi)
+          </BigButton>
+          <Link
+            href="/tunanetra/transkrip"
+            className="inline-flex min-h-[52px] w-full items-center justify-center rounded-xl border-2 border-text-muted bg-surface px-4 py-2 text-base font-bold text-text"
           >
-            Baca teks
-          </button>
-          <button
-            type="button"
-            disabled={!running}
-            onClick={() => send({ type: "command", name: "summary" })}
-            className="min-h-[48px] rounded-lg border-2 border-text-muted bg-bg px-3 py-2 font-bold text-text disabled:opacity-50 cursor-pointer"
-          >
-            Ringkas sekitar
-          </button>
+            Riwayat Transkrip
+          </Link>
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            aria-pressed={powerSaver}
-            onClick={() => setPowerSaver((p) => !p)}
-            className={`min-h-[48px] rounded-lg border-2 px-3 py-2 font-bold cursor-pointer ${
-              powerSaver ? "border-primary bg-primary text-primary-text" : "border-text-muted bg-bg text-text"
-            }`}
-          >
-            {powerSaver ? "Hemat baterai: ON" : "Hemat baterai: OFF"}
-          </button>
-          <button
-            type="button"
-            disabled={!lastLogId}
-            onClick={handleFlagWrong}
-            className="min-h-[48px] rounded-lg border-2 border-danger bg-bg px-3 py-2 font-bold text-danger disabled:opacity-50 cursor-pointer"
-          >
-            Tandai salah
-          </button>
-        </div>
-        {flagNotice && (
-          <p role="status" className="text-sm font-bold text-success">
-            {flagNotice}
-          </p>
-        )}
-      </section>
-
-      <CameraView videoRef={videoRef} active={cameraActive} />
-
-      {voiceCmdSupported && (
-        <p className="text-sm text-text-muted">
-          Perintah suara aktif: ucapkan &ldquo;mulai&rdquo; atau &ldquo;berhenti&rdquo;.
-        </p>
-      )}
-
-      <BigButton size="large" variant="danger" onClick={handleEmergency}>
-        Darurat (Kirim Lokasi)
-      </BigButton>
-
-      <Link
-        href="/tunanetra/transkrip"
-        className="inline-flex min-h-[52px] w-full items-center justify-center rounded-xl border-2 border-text-muted bg-surface px-4 py-2 text-lg font-bold text-text"
-      >
-        Riwayat Transkrip Tunanetra
-      </Link>
-    </PageShell>
+      </div>
+    </div>
   );
 }
 

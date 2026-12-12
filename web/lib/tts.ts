@@ -9,7 +9,7 @@ export interface SpeakOptions {
 const MAX_QUEUE = 2;
 const queue: Array<{ text: string; rate: number; volume: number }> = [];
 let speaking = false;
-let warnedMissingIdVoice = false;
+let safetyTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function hasIndonesianVoice(): boolean {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
@@ -18,14 +18,31 @@ export function hasIndonesianVoice(): boolean {
     .some((v) => v.lang.toLowerCase().startsWith("id"));
 }
 
+function clearSafetyTimer(): void {
+  if (safetyTimer !== null) {
+    clearTimeout(safetyTimer);
+    safetyTimer = null;
+  }
+}
+
 function flushNext(): void {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  clearSafetyTimer();
   const next = queue.shift();
   if (!next) {
     speaking = false;
     return;
   }
   speaking = true;
+  try {
+    // Beberapa peramban mobile membuat speechSynthesis paused; resume agar tidak macet
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+    }
+  } catch {
+    // Abaikan
+  }
+
   const utter = new SpeechSynthesisUtterance(next.text);
   utter.lang = "id-ID";
   utter.rate = next.rate;
@@ -35,12 +52,21 @@ function flushNext(): void {
   const idVoice = voices.find((v) => v.lang.toLowerCase().startsWith("id"));
   if (idVoice) {
     utter.voice = idVoice;
-  } else if (voices.length > 0 && !warnedMissingIdVoice) {
-    warnedMissingIdVoice = true;
   }
 
-  utter.onend = () => flushNext();
-  utter.onerror = () => flushNext();
+  let finished = false;
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    clearSafetyTimer();
+    speaking = false;
+    flushNext();
+  };
+
+  utter.onend = done;
+  utter.onerror = done;
+  // Pengaman jika peramban mobile gagal memanggil onend agar antrean tidak macet selamanya
+  safetyTimer = setTimeout(done, Math.max(4000, next.text.length * 140));
   window.speechSynthesis.speak(utter);
 }
 
@@ -53,6 +79,7 @@ export function speak(text: string, options: SpeakOptions = {}): void {
 
   if (options.interrupt) {
     queue.length = 0;
+    clearSafetyTimer();
     window.speechSynthesis.cancel();
     speaking = false;
     queue.push({ text, rate, volume });
@@ -64,7 +91,7 @@ export function speak(text: string, options: SpeakOptions = {}): void {
     queue.shift();
   }
   queue.push({ text, rate, volume });
-  if (!speaking && !window.speechSynthesis.speaking) {
+  if (!speaking) {
     flushNext();
   }
 }
@@ -72,6 +99,7 @@ export function speak(text: string, options: SpeakOptions = {}): void {
 export function stopSpeaking(): void {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
   queue.length = 0;
+  clearSafetyTimer();
   speaking = false;
   window.speechSynthesis.cancel();
 }

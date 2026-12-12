@@ -228,7 +228,7 @@ function TunarunguContent({
         role="log"
         aria-live="polite"
         aria-label="Hasil transkrip langsung"
-        className="flex max-h-[52dvh] flex-col gap-3 overflow-y-auto pr-1"
+        className="flex min-h-[40dvh] max-h-[54dvh] flex-col gap-3 overflow-y-auto rounded-2xl border border-text-muted/30 bg-bg/60 p-3"
         style={{ fontSize: `${Math.round(18 * fontScale)}px` }}
       >
         {visibleLines.length === 0 ? (
@@ -240,14 +240,20 @@ function TunarunguContent({
         ) : (
           visibleLines.map((line) => {
             const uniqueLabels = Array.from(new Set(visibleLines.map((l) => l.speakerLabel)));
+            const idx = speakerIndexFromLabel(line.speakerLabel, uniqueLabels);
+            const alignRight =
+              line.speakerId !== null ||
+              line.speakerLabel.toLowerCase() === profile.display_name.toLowerCase() ||
+              idx % 2 === 1;
             return (
               <TranscriptLine
                 key={line.id}
                 speakerLabel={line.speakerLabel}
-                speakerIndex={speakerIndexFromLabel(line.speakerLabel, uniqueLabels)}
+                speakerIndex={idx}
                 text={line.text}
                 timeLabel={line.timeLabel}
                 userCalled={line.userCalled}
+                alignRight={alignRight}
               />
             );
           })

@@ -5,9 +5,32 @@ import type { RefObject } from "react";
 interface CameraViewProps {
   videoRef: RefObject<HTMLVideoElement | null>;
   active: boolean;
+  fullScreen?: boolean;
 }
 
-export function CameraView({ videoRef, active }: CameraViewProps) {
+export function CameraView({ videoRef, active, fullScreen = false }: CameraViewProps) {
+  if (fullScreen) {
+    return (
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 z-0 bg-bg"
+      >
+        <video
+          ref={videoRef}
+          playsInline
+          muted
+          className={`h-full w-full object-cover ${active ? "block" : "hidden"}`}
+        />
+        {!active && (
+          <div className="flex h-full w-full items-center justify-center bg-bg text-sm text-text-muted">
+            Kamera nonaktif
+          </div>
+        )}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-bg/80 via-bg/30 to-bg/90" />
+      </div>
+    );
+  }
+
   return (
     <div
       aria-hidden="true"
