@@ -51,7 +51,7 @@ def transcribe_pcm16(pcm16_bytes: bytes, sample_rate: int = 16000) -> str:
     segments, _ = _model.transcribe(
         audio_f32,
         language="id",
-        beam_size=2,
+        beam_size=1,
         vad_filter=True,
         condition_on_previous_text=False,
     )

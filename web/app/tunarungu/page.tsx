@@ -140,7 +140,7 @@ function TunarunguContent({
   });
 
   const { error: micError, startMicrophone, stopMicrophone } = useMicrophone({
-    chunkSeconds: 3,
+    chunkSeconds: 2,
     onAudioChunk: (seq, data) => {
       send({ type: "audio", seq, sample_rate: 16000, data });
     },
@@ -160,7 +160,7 @@ function TunarunguContent({
     if (!ok) return;
 
     supabase.from("profiles").update({ last_mode: "tunarungu" }).eq("id", profile.id).then();
-    connect({ chunk_seconds: 3, sample_rate: 16000 });
+    connect({ chunk_seconds: 2, sample_rate: 16000 });
     setRunning(true);
   }
 
