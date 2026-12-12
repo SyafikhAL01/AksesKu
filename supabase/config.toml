@@ -1,0 +1,6 @@
+[auth]
+enable_anonymous_sign_ins = true
+
+[auth.rate_limit]
+# Batas login anonim per alamat IP per jam (bawaan 30). Naikkan bila banyak pengguna mendaftar lewat WiFi yang sama (R-03).
+anonymous_users = 30

@@ -1,0 +1,166 @@
+"""backend/app/ws/tunarungu.py -- Mode Tunarungu Sprint 1 (TR-01: transkripsi Whisper sederhana)."""
+import asyncio
+import base64
+import contextlib
+import json
+import logging
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
+
+from app.core.auth import AuthError, verify_token
+from app.core.config import settings
+from app.core.schemas import AudioMessage, AuthMessage, StartMessage
+from app.core.session_limit import limiter
+from app.core.supabase_client import db
+from app.services import whisper_stt
+
+log = logging.getLogger("aksesku.ws.tunarungu")
+router = APIRouter()
+
+MAX_AUDIO_BYTES = 1024 * 1024  # 1 MB (PRD 11.3)
+TAIL_SECONDS = 0.5
+SAMPLE_WIDTH_BYTES = 2  # PCM 16-bit
+
+
+def trim_overlap(prev_text: str, new_text: str) -> str:
+    """Buang kata awal yang tumpang tindih dengan akhir potongan sebelumnya (ekor 0,5 detik)."""
+    if not prev_text or not new_text:
+        return new_text
+    prev_words = prev_text.lower().split()
+    new_words = new_text.split()
+    new_lower = [w.lower() for w in new_words]
+    max_k = min(len(prev_words), len(new_lower), 4)
+    for k in range(max_k, 0, -1):
+        if prev_words[-k:] == new_lower[:k]:
+            return " ".join(new_words[k:]).strip()
+    return new_text
+
+
+async def kirim(ws: WebSocket, **pesan) -> None:
+    await ws.send_text(json.dumps(pesan, ensure_ascii=False))
+
+
+@router.websocket("/ws/tunarungu")
+async def ws_tunarungu(ws: WebSocket) -> None:
+    # 1. Origin
+    if ws.headers.get("origin") not in settings.allowed_origins_list:
+        await ws.accept()
+        await ws.close(code=4403)
+        return
+    await ws.accept()
+
+    # 2. Autentikasi dalam 10 detik
+    try:
+        raw = await asyncio.wait_for(ws.receive_text(), timeout=10)
+        auth_msg = AuthMessage.model_validate_json(raw)
+        user_id = await verify_token(auth_msg.token)
+    except TimeoutError:
+        await ws.close(code=4408)
+        return
+    except (AuthError, ValidationError, json.JSONDecodeError):
+        await kirim(ws, type="error", code="auth_failed", message="Sesi tidak valid, silakan daftar ulang.")
+        await ws.close(code=4401)
+        return
+
+    if not whisper_stt.is_ready():
+        await kirim(ws, type="error", code="model_loading", message="Server sedang menyiapkan model.")
+        await ws.close(code=1013)
+        return
+
+    # 3. Batas sesi aktif (EN-03)
+    if not await limiter.acquire():
+        await kirim(ws, type="busy", message="Server sedang penuh, coba lagi sebentar.")
+        await ws.close(code=1013)
+        return
+
+    session_id: str | None = None
+    try:
+        raw_start = await ws.receive_text()
+        try:
+            start_msg = StartMessage.model_validate_json(raw_start)
+        except ValidationError:
+            start_msg = None
+        if start_msg is None or start_msg.mode != "tunarungu":
+            await kirim(ws, type="error", code="bad_state", message="Mulai dengan pesan start.")
+            return
+
+        session_id = await db.create_transcript(user_id, mode="tunarungu")
+        await kirim(ws, type="ready", session_id=session_id)
+
+        tail_bytes_len = int(settings.sample_rate * TAIL_SECONDS) * SAMPLE_WIDTH_BYTES
+        prev_tail = b""
+        prev_text = ""
+        elapsed_ms = 0
+
+        while True:
+            raw_msg = await ws.receive_text()
+            msg = json.loads(raw_msg)
+            tipe = msg.get("type")
+            if tipe == "stop":
+                break
+            if tipe == "ping":
+                await kirim(ws, type="pong")
+                continue
+            if tipe != "audio":
+                await kirim(ws, type="error", code="bad_message", message="Pesan tidak dikenal.")
+                continue
+
+            try:
+                audio_msg = AudioMessage.model_validate(msg)
+            except ValidationError:
+                await kirim(ws, type="error", code="bad_message", message="Format audio tidak valid.")
+                continue
+
+            if len(audio_msg.data) * 3 // 4 > MAX_AUDIO_BYTES:
+                await kirim(ws, type="error", code="payload_too_large", message="Potongan audio terlalu besar.")
+                continue
+
+            pcm_chunk = base64.b64decode(audio_msg.data)
+            chunk_ms = int((len(pcm_chunk) / SAMPLE_WIDTH_BYTES) / audio_msg.sample_rate * 1000)
+            start_ms = elapsed_ms
+            end_ms = elapsed_ms + chunk_ms
+            elapsed_ms = end_ms
+
+            combined = prev_tail + pcm_chunk
+            prev_tail = pcm_chunk[-tail_bytes_len:] if len(pcm_chunk) > tail_bytes_len else pcm_chunk
+
+            raw_text = await asyncio.to_thread(whisper_stt.transcribe_pcm16, combined, audio_msg.sample_rate)
+            # audio mentah tidak pernah disimpan (NF-11)
+            del combined, pcm_chunk
+
+            clean_text = trim_overlap(prev_text, raw_text)
+            if not clean_text:
+                continue
+            prev_text = raw_text
+
+            speaker_label = "Pembicara 1"  # TR-02 (pemisahan pembicara) dijadwalkan di Sprint 2
+            await kirim(
+                ws,
+                type="transcript",
+                seq=audio_msg.seq,
+                speaker_label=speaker_label,
+                speaker_id=None,
+                text=clean_text,
+                start_ms=start_ms,
+                end_ms=end_ms,
+                user_called=False,
+            )
+            await db.add_transcript_line(
+                transcript_id=session_id,
+                speaker_label=speaker_label,
+                text=clean_text,
+                offset_ms=start_ms,
+                speaker_id=None,
+                is_user_called=False,
+            )
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        log.exception("galat sesi tunarungu")
+        with contextlib.suppress(Exception):
+            await kirim(ws, type="error", code="internal", message="Terjadi gangguan pada server.")
+    finally:
+        await limiter.release()
+        if session_id:
+            await db.end_transcript(session_id)

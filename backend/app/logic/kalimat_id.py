@@ -1,0 +1,27 @@
+"""Penyusunan kalimat bahasa Indonesia yang dibacakan."""
+
+from .label_id import nama
+
+
+def frasa(item: dict) -> str:
+    return f"{nama(item['label'])} di {item['position']}, {item['distance']}"
+
+
+def susun_kalimat(items: list[dict], max_items: int = 3) -> str:
+    """items sudah terurut (bahaya dulu). Contoh: 'Awas, ada motor di kiri, dekat.'"""
+    items = items[:max_items]
+    if not items:
+        return ""
+    bahaya = [i for i in items if i["danger"]]
+    biasa = [i for i in items if not i["danger"]]
+    bagian = []
+    if bahaya:
+        bagian.append("Awas, ada " + "; ".join(frasa(i) for i in bahaya) + ".")
+    if biasa:
+        awalan = "Juga ada " if bahaya else "Ada "
+        bagian.append(awalan + "; ".join(frasa(i) for i in biasa) + ".")
+    return " ".join(bagian)
+
+
+def pesan_gambar_kurang_jelas() -> str:
+    return "Gambar kurang jelas."

@@ -1,0 +1,31 @@
+# rahasia
+.env
+.env.local
+.env*.local
+
+# dependensi dan hasil build
+node_modules/
+.next/
+out/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# model dan data uji (tidak boleh masuk repositori)
+*.pt
+*.onnx
+*.bin
+*.safetensors
+models/
+*.wav
+*.mp3
+*.m4a
+rekaman/
+
+# sistem & aturan agen lokal
+.DS_Store
+.vercel/
+CLAUDE.md
+AGENTS.md
