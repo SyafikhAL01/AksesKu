@@ -162,7 +162,12 @@ async def ws_tunarungu(ws: WebSocket) -> None:
             prev_text = raw_text
 
             speaker_label, speaker_id = tracker.assign_with_id(emb, chunk_s)
-            log.info("tunarungu speaker=%s registered=%d", speaker_label, len(registered))
+            log.info(
+                "tunarungu speaker=%s sim=%.3f registered=%d",
+                speaker_label,
+                tracker.last_similarity,
+                len(registered),
+            )
             called = is_user_called(clean_text, display_name, settings.alert_keywords)
             await kirim(
                 ws,

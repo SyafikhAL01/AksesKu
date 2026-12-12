@@ -31,6 +31,7 @@ class SessionSpeakerTracker:
         # tiap klaster: {"label": "Pembicara n", "centroid": list[float], "count": int}
         self._clusters: list[dict] = []
         self._last_result: tuple[str, str | None] = ("Pembicara 1", None)
+        self.last_similarity: float = 0.0
 
     def assign_with_id(self, embedding: list[float] | None, duration_s: float) -> tuple[str, str | None]:
         if duration_s < self.min_segment_s or not embedding:
@@ -45,6 +46,7 @@ class SessionSpeakerTracker:
                 best_reg_sim = sim
                 best_reg = (sp_name, sp_id)
         if best_reg is not None and best_reg_sim >= self.match_threshold:
+            self.last_similarity = best_reg_sim
             self._last_result = best_reg
             return self._last_result
 
@@ -64,11 +66,13 @@ class SessionSpeakerTracker:
                 (c * n + e) / (n + 1) for c, e in zip(cl["centroid"], embedding, strict=True)
             ]
             cl["count"] = n + 1
+            self.last_similarity = best_sim
             self._last_result = (cl["label"], None)
             return self._last_result
 
         label = f"Pembicara {len(self._clusters) + 1}"
         self._clusters.append({"label": label, "centroid": list(embedding), "count": 1})
+        self.last_similarity = max(best_reg_sim, best_sim, 0.0)
         self._last_result = (label, None)
         return self._last_result
 

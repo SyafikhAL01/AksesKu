@@ -7,11 +7,12 @@ _model: Any = None
 
 # Frasa halusinasi Whisper yang umum muncul saat hening (PRD 18.6)
 HALLUCINATION_PHRASES = {
-    "terima kasih.",
     "terima kasih",
-    "terima kasih telah menonton.",
-    "sampai jumpa lagi.",
+    "terima kasih telah menonton",
+    "sampai jumpa lagi",
+    "selamat tinggal",
     "subscribe",
+    "halo",
 }
 
 
@@ -41,7 +42,7 @@ def transcribe_pcm16(pcm16_bytes: bytes, sample_rate: int = 16000) -> str:
     segments, _ = _model.transcribe(
         audio_f32,
         language="id",
-        beam_size=1,
+        beam_size=2,
         vad_filter=True,
         condition_on_previous_text=False,
     )
@@ -53,7 +54,8 @@ def transcribe_pcm16(pcm16_bytes: bytes, sample_rate: int = 16000) -> str:
         text = seg.text.strip()
         if not text:
             continue
-        if text.lower() in HALLUCINATION_PHRASES:
+        normalized = text.lower().strip(" .,!?;:")
+        if normalized in HALLUCINATION_PHRASES:
             continue
         parts.append(text)
     return " ".join(parts).strip()
