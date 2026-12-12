@@ -226,6 +226,15 @@ export default function PembicaraPage() {
           </span>
         </label>
 
+        <div className="rounded-xl border border-primary/60 bg-bg p-3 text-sm text-text">
+          <p className="font-bold text-primary">Petunjuk bacaan (bacakan selama 10–30 detik):</p>
+          <p className="mt-1 leading-relaxed text-text-muted">
+            &ldquo;Halo, nama saya {name.trim() || "..."}. Saya menyetujui suara saya digunakan untuk
+            mengenali siapa yang berbicara di AksesKu. Hari ini kita sedang mengikuti perkuliahan dan
+            diskusi kelompok di kampus dengan suasana yang nyaman dan saling menghargai.&rdquo;
+          </p>
+        </div>
+
         <p role="status" className="text-center font-mono text-xl font-bold text-primary">
           00:{String(elapsedSec).padStart(2, "0")} {recording ? "(Merekam...)" : "(10-30 detik)"}
         </p>
