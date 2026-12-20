@@ -36,6 +36,10 @@ def extract_embedding(pcm16_bytes: bytes, sample_rate: int = 16000) -> list[floa
     rms = float(np.sqrt(np.mean(audio_f32 * audio_f32)))
     if rms < 0.005:
         return None
+    # Normalisasi amplitudo agar perbedaan jarak mikrofon saat daftar & live tidak menggeser voiceprint
+    peak = float(np.max(np.abs(audio_f32)))
+    if peak > 0.0:
+        audio_f32 = (audio_f32 / peak) * 0.9
     waveform = torch.from_numpy(audio_f32).unsqueeze(0)
     emb = _embedding_inference({"waveform": waveform, "sample_rate": sample_rate})
     return [float(x) for x in emb.tolist()]

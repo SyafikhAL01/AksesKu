@@ -151,10 +151,7 @@ async def ws_tunarungu(ws: WebSocket) -> None:
 
             combined = prev_tail + pcm_chunk
             prev_tail = pcm_chunk[-tail_bytes_len:] if len(pcm_chunk) > tail_bytes_len else pcm_chunk
-            speaker_buf = (speaker_buf + pcm_chunk)[-speaker_win_len:]
 
-            # Jalankan Whisper penuh di semua core CPU tanpa berebut dengan pyannote setiap potongan;
-            # sesuai PRD 8.6, jalankan pyannote tiap potongan kedua agar tunda tetap rendah.
             chunk_idx += 1
             raw_text = await asyncio.to_thread(whisper_stt.transcribe_pcm16, combined, audio_msg.sample_rate)
             clean_text = trim_overlap(prev_text, raw_text)
@@ -163,7 +160,10 @@ async def ws_tunarungu(ws: WebSocket) -> None:
                 continue
             prev_text = raw_text
 
-            if chunk_idx == 1 or chunk_idx % 2 == 0:
+            # Hanya masukkan potongan yang ada ucapannya ke buffer voiceprint agar noise hening tidak mengotori ciri suara
+            speaker_buf = (speaker_buf + pcm_chunk)[-speaker_win_len:]
+
+            if chunk_idx == 1 or chunk_idx % 2 == 0 or len(speaker_buf) <= len(pcm_chunk):
                 emb = await asyncio.to_thread(diarization.extract_embedding, speaker_buf, audio_msg.sample_rate)
                 last_speaker = tracker.assign_with_id(emb, chunk_s)
                 log.info(

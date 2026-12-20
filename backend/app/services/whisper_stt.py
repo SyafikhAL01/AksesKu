@@ -58,9 +58,10 @@ def transcribe_pcm16(pcm16_bytes: bytes, sample_rate: int = 16000) -> str:
     segments, _ = _model.transcribe(
         audio_f32,
         language="id",
-        beam_size=1,
+        beam_size=2,
         vad_filter=True,
         condition_on_previous_text=False,
+        initial_prompt="Percakapan bahasa Indonesia sehari-hari dan perkuliahan di kampus.",
     )
 
     parts: list[str] = []
