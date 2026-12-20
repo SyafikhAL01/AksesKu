@@ -10,6 +10,9 @@ const MAX_QUEUE = 2;
 const queue: Array<{ text: string; rate: number; volume: number }> = [];
 let speaking = false;
 let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+let cancelDelayTimer: ReturnType<typeof setTimeout> | null = null;
+// Simpan referensi utterance aktif agar tidak dihapus garbage collector browser HP
+let activeUtterance: SpeechSynthesisUtterance | null = null;
 
 export function hasIndonesianVoice(): boolean {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
@@ -18,24 +21,31 @@ export function hasIndonesianVoice(): boolean {
     .some((v) => v.lang.toLowerCase().startsWith("id"));
 }
 
-function clearSafetyTimer(): void {
+function clearTimers(): void {
   if (safetyTimer !== null) {
     clearTimeout(safetyTimer);
     safetyTimer = null;
+  }
+  if (cancelDelayTimer !== null) {
+    clearTimeout(cancelDelayTimer);
+    cancelDelayTimer = null;
   }
 }
 
 function flushNext(): void {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-  clearSafetyTimer();
+  if (safetyTimer !== null) {
+    clearTimeout(safetyTimer);
+    safetyTimer = null;
+  }
   const next = queue.shift();
   if (!next) {
     speaking = false;
+    activeUtterance = null;
     return;
   }
   speaking = true;
   try {
-    // Beberapa peramban mobile membuat speechSynthesis paused; resume agar tidak macet
     if (window.speechSynthesis.paused) {
       window.speechSynthesis.resume();
     }
@@ -54,18 +64,25 @@ function flushNext(): void {
     utter.voice = idVoice;
   }
 
+  activeUtterance = utter;
   let finished = false;
   const done = () => {
     if (finished) return;
     finished = true;
-    clearSafetyTimer();
+    if (safetyTimer !== null) {
+      clearTimeout(safetyTimer);
+      safetyTimer = null;
+    }
+    if (activeUtterance === utter) {
+      activeUtterance = null;
+    }
     speaking = false;
     flushNext();
   };
 
   utter.onend = done;
   utter.onerror = done;
-  // Pengaman jika peramban mobile gagal memanggil onend agar antrean tidak macet selamanya
+  // Pengaman jika browser HP tidak memanggil onend agar antrean tidak macet
   safetyTimer = setTimeout(done, Math.max(4000, next.text.length * 140));
   window.speechSynthesis.speak(utter);
 }
@@ -79,11 +96,16 @@ export function speak(text: string, options: SpeakOptions = {}): void {
 
   if (options.interrupt) {
     queue.length = 0;
-    clearSafetyTimer();
+    clearTimers();
+    activeUtterance = null;
     window.speechSynthesis.cancel();
-    speaking = false;
+    speaking = true;
     queue.push({ text, rate, volume });
-    flushNext();
+    // Jeda 60 ms agar Chrome Android tidak membatalkan utterance baru setelah cancel()
+    cancelDelayTimer = setTimeout(() => {
+      cancelDelayTimer = null;
+      flushNext();
+    }, 60);
     return;
   }
 
@@ -99,7 +121,8 @@ export function speak(text: string, options: SpeakOptions = {}): void {
 export function stopSpeaking(): void {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
   queue.length = 0;
-  clearSafetyTimer();
+  clearTimers();
+  activeUtterance = null;
   speaking = false;
   window.speechSynthesis.cancel();
 }
