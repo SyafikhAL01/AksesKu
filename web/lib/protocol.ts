@@ -15,6 +15,7 @@ export type ClientMessage =
   | { type: "start"; mode: Mode; settings: StartSettings }
   | { type: "frame"; seq: number; w: number; h: number; data: string }
   | { type: "audio"; seq: number; sample_rate: 16000; data: string }
+  | { type: "speech_text"; text: string }
   | { type: "command"; name: "ocr" | "summary" }
   | { type: "ping" }
   | { type: "stop" };

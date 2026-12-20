@@ -4,6 +4,7 @@ import base64
 import contextlib
 import json
 import logging
+import time
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
@@ -11,7 +12,7 @@ from pydantic import ValidationError
 from app.api.speakers import unpack_embedding
 from app.core.auth import AuthError, verify_token
 from app.core.config import settings
-from app.core.schemas import AudioMessage, AuthMessage, StartMessage
+from app.core.schemas import AudioMessage, AuthMessage, SpeechTextMessage, StartMessage
 from app.core.session_limit import limiter
 from app.core.supabase_client import db
 from app.logic.deteksi_nama import is_user_called
@@ -117,6 +118,9 @@ async def ws_tunarungu(ws: WebSocket) -> None:
         prev_text = ""
         elapsed_ms = 0
         chunk_idx = 0
+        speech_seq = 0
+        session_t0 = time.monotonic()
+        client_stt_active = False
         last_speaker: tuple[str, str | None] = ("Pembicara 1", None)
 
         while True:
@@ -127,6 +131,51 @@ async def ws_tunarungu(ws: WebSocket) -> None:
                 break
             if tipe == "ping":
                 await kirim(ws, type="pong")
+                continue
+            if tipe == "speech_text":
+                try:
+                    st_msg = SpeechTextMessage.model_validate(msg)
+                except ValidationError:
+                    continue
+                clean_text = st_msg.text.strip()
+                if not clean_text:
+                    continue
+                client_stt_active = True
+                speech_seq += 1
+                now_ms = max(0, int((time.monotonic() - session_t0) * 1000))
+                if len(speaker_buf) > 0:
+                    emb = await asyncio.to_thread(
+                        diarization.extract_embedding, speaker_buf, settings.sample_rate
+                    )
+                    if emb is not None:
+                        last_speaker = tracker.assign_with_id(emb, max(2.0, len(speaker_buf) / 32000))
+                speaker_label, speaker_id = last_speaker
+                called = is_user_called(clean_text, display_name, settings.alert_keywords)
+                log.info(
+                    "tunarungu(hybrid) speaker=%s sim=%.3f registered=%d",
+                    speaker_label,
+                    tracker.last_similarity,
+                    len(registered),
+                )
+                await kirim(
+                    ws,
+                    type="transcript",
+                    seq=speech_seq,
+                    speaker_label=speaker_label,
+                    speaker_id=speaker_id,
+                    text=clean_text,
+                    start_ms=now_ms,
+                    end_ms=now_ms,
+                    user_called=called,
+                )
+                await db.add_transcript_line(
+                    transcript_id=session_id,
+                    speaker_label=speaker_label,
+                    text=clean_text,
+                    offset_ms=now_ms,
+                    speaker_id=speaker_id,
+                    is_user_called=called,
+                )
                 continue
             if tipe != "audio":
                 await kirim(ws, type="error", code="bad_message", message="Pesan tidak dikenal.")
@@ -148,6 +197,17 @@ async def ws_tunarungu(ws: WebSocket) -> None:
             start_ms = elapsed_ms
             end_ms = elapsed_ms + chunk_ms
             elapsed_ms = end_ms
+
+            # Jika klien memakai Web Speech STT real-time, audio dipakai khusus menjaga buffer voiceprint
+            if client_stt_active:
+                import numpy as np
+
+                audio_f32 = np.frombuffer(pcm_chunk, dtype="<i2").astype(np.float32) / 32768.0
+                rms = float(np.sqrt(np.mean(audio_f32 * audio_f32))) if audio_f32.size else 0.0
+                if rms >= 0.012:
+                    speaker_buf = (speaker_buf + pcm_chunk)[-speaker_win_len:]
+                del pcm_chunk
+                continue
 
             combined = prev_tail + pcm_chunk
             prev_tail = pcm_chunk[-tail_bytes_len:] if len(pcm_chunk) > tail_bytes_len else pcm_chunk

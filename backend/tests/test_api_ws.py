@@ -220,6 +220,43 @@ def test_ws_tunarungu_speaker_diarization(monkeypatch):
         ws.send_json({"type": "stop"})
 
 
+def test_ws_tunarungu_hybrid_speech_text(monkeypatch):
+    from app.ws import tunarungu as tr_mod
+
+    monkeypatch.setattr(settings, "allowed_origins", "https://aksesku.vercel.app")
+    monkeypatch.setattr(whisper_stt, "is_ready", lambda: True)
+
+    async def fake_verify(token: str) -> str:
+        return "user-123"
+
+    async def fake_create(user_id: str, mode: str) -> str:
+        return "sess-hybrid"
+
+    async def fake_add_line(*args, **kwargs) -> str:
+        return "line-1"
+
+    async def fake_end(transcript_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(tr_mod, "verify_token", fake_verify)
+    monkeypatch.setattr(tr_mod.db, "create_transcript", fake_create)
+    monkeypatch.setattr(tr_mod.db, "add_transcript_line", fake_add_line)
+    monkeypatch.setattr(tr_mod.db, "end_transcript", fake_end)
+
+    with TestClient(app) as client, client.websocket_connect(
+        "/ws/tunarungu", headers={"origin": "https://aksesku.vercel.app"}
+    ) as ws:
+        ws.send_json({"type": "auth", "token": "valid"})
+        ws.send_json({"type": "start", "mode": "tunarungu", "settings": {"chunk_seconds": 2, "sample_rate": 16000}})
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "speech_text", "text": "Halo bro gimana kabarnya"})
+        res = ws.receive_json()
+        assert res["type"] == "transcript"
+        assert res["text"] == "Halo bro gimana kabarnya"
+        assert res["speaker_label"] == "Pembicara 1"
+        ws.send_json({"type": "stop"})
+
+
 def test_speakers_enroll_api(monkeypatch):
     from app.api import speakers as sp_mod
 

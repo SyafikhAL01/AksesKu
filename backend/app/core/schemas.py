@@ -52,6 +52,11 @@ class AudioMessage(BaseModel):
     data: str = Field(min_length=1)
 
 
+class SpeechTextMessage(BaseModel):
+    type: Literal["speech_text"]
+    text: str = Field(min_length=1)
+
+
 class CommandMessage(BaseModel):
     type: Literal["command"]
     name: Literal["ocr", "summary"]
