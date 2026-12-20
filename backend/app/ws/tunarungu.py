@@ -19,12 +19,13 @@ from app.logic.deteksi_nama import is_user_called
 from app.logic.pelacak_pembicara import SessionSpeakerTracker
 from app.services import diarization, whisper_stt
 
-log = logging.getLogger("aksesku.ws.tunarungu")
+log = logging.getLogger("uvicorn.error")
 router = APIRouter()
 
 MAX_AUDIO_BYTES = 1024 * 1024  # 1 MB (PRD 11.3)
-TAIL_SECONDS = 0.5
 SAMPLE_WIDTH_BYTES = 2  # PCM 16-bit
+SPEECH_RMS_MIN = 0.008
+MAX_UTTERANCE_S = 6.0
 
 
 def trim_overlap(prev_text: str, new_text: str) -> str:
@@ -105,29 +106,79 @@ async def ws_tunarungu(ws: WebSocket) -> None:
                 if emb_vec:
                     registered.append((str(row["id"]), str(row["name"]), emb_vec))
 
+        log.info("tunarungu ready user=%s registered_speakers=%d", user_id, len(registered))
+
         tracker = SessionSpeakerTracker(
             cluster_threshold=settings.session_cluster_threshold,
             match_threshold=settings.speaker_match_threshold,
             min_segment_s=settings.min_segment_s,
             registered=registered,
         )
-        tail_bytes_len = int(settings.sample_rate * TAIL_SECONDS) * SAMPLE_WIDTH_BYTES
         speaker_win_len = int(settings.sample_rate * 6.0) * SAMPLE_WIDTH_BYTES
-        prev_tail = b""
+        max_utt_len = int(settings.sample_rate * MAX_UTTERANCE_S) * SAMPLE_WIDTH_BYTES
+        utterance_buf = b""
+        utterance_start_ms = 0
         speaker_buf = b""
         prev_text = ""
         elapsed_ms = 0
-        chunk_idx = 0
+        seq_out = 0
         speech_seq = 0
         session_t0 = time.monotonic()
         client_stt_active = False
         last_speaker: tuple[str, str | None] = ("Pembicara 1", None)
+
+        async def flush_utterance(buf: bytes, start_ms: int, end_ms: int) -> None:
+            nonlocal prev_text, speaker_buf, seq_out, last_speaker
+            if not buf:
+                return
+            dur_s = (len(buf) / SAMPLE_WIDTH_BYTES) / settings.sample_rate
+            raw_text = await asyncio.to_thread(whisper_stt.transcribe_pcm16, buf, settings.sample_rate)
+            clean_text = trim_overlap(prev_text, raw_text)
+            if not clean_text:
+                return
+            prev_text = raw_text
+            speaker_buf = (speaker_buf + buf)[-speaker_win_len:]
+
+            emb = await asyncio.to_thread(diarization.extract_embedding, speaker_buf, settings.sample_rate)
+            last_speaker = tracker.assign_with_id(emb, dur_s)
+            speaker_label, speaker_id = last_speaker
+            called = is_user_called(clean_text, display_name, settings.alert_keywords)
+            log.info(
+                "tunarungu speaker=%s sim=%.3f registered=%d text=%r",
+                speaker_label,
+                tracker.last_similarity,
+                len(registered),
+                clean_text,
+            )
+            seq_out += 1
+            await kirim(
+                ws,
+                type="transcript",
+                seq=seq_out,
+                speaker_label=speaker_label,
+                speaker_id=speaker_id,
+                text=clean_text,
+                start_ms=start_ms,
+                end_ms=end_ms,
+                user_called=called,
+            )
+            await db.add_transcript_line(
+                transcript_id=session_id,
+                speaker_label=speaker_label,
+                text=clean_text,
+                offset_ms=start_ms,
+                speaker_id=speaker_id,
+                is_user_called=called,
+            )
 
         while True:
             raw_msg = await ws.receive_text()
             msg = json.loads(raw_msg)
             tipe = msg.get("type")
             if tipe == "stop":
+                if utterance_buf and not client_stt_active:
+                    await flush_utterance(utterance_buf, utterance_start_ms, elapsed_ms)
+                    utterance_buf = b""
                 break
             if tipe == "ping":
                 await kirim(ws, type="pong")
@@ -191,6 +242,8 @@ async def ws_tunarungu(ws: WebSocket) -> None:
                 await kirim(ws, type="error", code="payload_too_large", message="Potongan audio terlalu besar.")
                 continue
 
+            import numpy as np
+
             pcm_chunk = base64.b64decode(audio_msg.data)
             chunk_s = (len(pcm_chunk) / SAMPLE_WIDTH_BYTES) / audio_msg.sample_rate
             chunk_ms = int(chunk_s * 1000)
@@ -198,64 +251,31 @@ async def ws_tunarungu(ws: WebSocket) -> None:
             end_ms = elapsed_ms + chunk_ms
             elapsed_ms = end_ms
 
-            # Jika klien memakai Web Speech STT real-time, audio dipakai khusus menjaga buffer voiceprint
-            if client_stt_active:
-                import numpy as np
+            audio_f32 = np.frombuffer(pcm_chunk, dtype="<i2").astype(np.float32) / 32768.0
+            rms = float(np.sqrt(np.mean(audio_f32 * audio_f32))) if audio_f32.size else 0.0
 
-                audio_f32 = np.frombuffer(pcm_chunk, dtype="<i2").astype(np.float32) / 32768.0
-                rms = float(np.sqrt(np.mean(audio_f32 * audio_f32))) if audio_f32.size else 0.0
-                if rms >= 0.012:
+            if client_stt_active:
+                if rms >= SPEECH_RMS_MIN:
                     speaker_buf = (speaker_buf + pcm_chunk)[-speaker_win_len:]
                 del pcm_chunk
                 continue
 
-            combined = prev_tail + pcm_chunk
-            prev_tail = pcm_chunk[-tail_bytes_len:] if len(pcm_chunk) > tail_bytes_len else pcm_chunk
-
-            chunk_idx += 1
-            raw_text = await asyncio.to_thread(whisper_stt.transcribe_pcm16, combined, audio_msg.sample_rate)
-            clean_text = trim_overlap(prev_text, raw_text)
-            if not clean_text:
-                del combined, pcm_chunk
-                continue
-            prev_text = raw_text
-
-            # Hanya masukkan potongan yang ada ucapannya ke buffer voiceprint agar noise hening tidak mengotori ciri suara
-            speaker_buf = (speaker_buf + pcm_chunk)[-speaker_win_len:]
-
-            if chunk_idx == 1 or chunk_idx % 2 == 0 or len(speaker_buf) <= len(pcm_chunk):
-                emb = await asyncio.to_thread(diarization.extract_embedding, speaker_buf, audio_msg.sample_rate)
-                last_speaker = tracker.assign_with_id(emb, chunk_s)
-                log.info(
-                    "tunarungu speaker=%s sim=%.3f registered=%d",
-                    last_speaker[0],
-                    tracker.last_similarity,
-                    len(registered),
-                )
-            # audio mentah tidak pernah disimpan (NF-11)
-            del combined, pcm_chunk
-
-            speaker_label, speaker_id = last_speaker
-            called = is_user_called(clean_text, display_name, settings.alert_keywords)
-            await kirim(
-                ws,
-                type="transcript",
-                seq=audio_msg.seq,
-                speaker_label=speaker_label,
-                speaker_id=speaker_id,
-                text=clean_text,
-                start_ms=start_ms,
-                end_ms=end_ms,
-                user_called=called,
-            )
-            await db.add_transcript_line(
-                transcript_id=session_id,
-                speaker_label=speaker_label,
-                text=clean_text,
-                offset_ms=start_ms,
-                speaker_id=speaker_id,
-                is_user_called=called,
-            )
+            # VAD Endpointing: kumpulkan ucapan utuh sampai jeda hening atau maks 6 detik
+            if rms >= SPEECH_RMS_MIN:
+                if not utterance_buf:
+                    utterance_start_ms = start_ms
+                utterance_buf += pcm_chunk
+                del pcm_chunk
+                if len(utterance_buf) >= max_utt_len or chunk_s >= 1.0:
+                    buf = utterance_buf
+                    utterance_buf = b""
+                    await flush_utterance(buf, utterance_start_ms, end_ms)
+            else:
+                del pcm_chunk
+                if utterance_buf:
+                    buf = utterance_buf
+                    utterance_buf = b""
+                    await flush_utterance(buf, utterance_start_ms, start_ms)
     except WebSocketDisconnect:
         pass
     except Exception:

@@ -52,15 +52,15 @@ def transcribe_pcm16(pcm16_bytes: bytes, sample_rate: int = 16000) -> str:
         return ""
     # Abaikan potongan hening/noise latar agar Whisper tidak berhalusinasi
     rms = float(np.sqrt(np.mean(audio_f32 * audio_f32)))
-    if rms < 0.018:
+    if rms < 0.008:
         return ""
 
     segments, _ = _model.transcribe(
         audio_f32,
         language="id",
-        beam_size=2,
+        beam_size=1,
         vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 300, "speech_pad_ms": 100},
+        vad_parameters={"min_silence_duration_ms": 250, "speech_pad_ms": 100},
         condition_on_previous_text=False,
     )
 

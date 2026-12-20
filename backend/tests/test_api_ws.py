@@ -204,7 +204,7 @@ def test_ws_tunarungu_speaker_diarization(monkeypatch):
     monkeypatch.setattr(tr_mod.db, "add_transcript_line", fake_add_line)
     monkeypatch.setattr(tr_mod.db, "end_transcript", fake_end)
 
-    pcm = base64.b64encode(b"\x00\x00" * 16000).decode()  # 1 detik PCM16
+    pcm = base64.b64encode(b"\x00\x10" * 16000).decode()  # 1 detik PCM16 dengan sinyal aktif
     with TestClient(app) as client, client.websocket_connect(
         "/ws/tunarungu", headers={"origin": "https://aksesku.vercel.app"}
     ) as ws:

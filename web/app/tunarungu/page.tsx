@@ -7,7 +7,6 @@ import { PageShell } from "@/components/PageShell";
 import { ServerStatus } from "@/components/ServerStatus";
 import { TranscriptLine } from "@/components/TranscriptLine";
 import { useAiSocket } from "@/hooks/useAiSocket";
-import { useLiveSpeechStt } from "@/hooks/useLiveSpeechStt";
 import { useMicrophone } from "@/hooks/useMicrophone";
 import { useRequireSession, type Profile, type UserSettings } from "@/hooks/useRequireSession";
 import { USER_CALLED_PATTERN, useVibrate } from "@/hooks/useVibrate";
@@ -141,21 +140,11 @@ function TunarunguContent({
   });
 
   const { error: micError, startMicrophone, stopMicrophone } = useMicrophone({
-    chunkSeconds: 2,
+    chunkSeconds: 0.5,
     onAudioChunk: (seq, data) => {
       send({ type: "audio", seq, sample_rate: 16000, data });
     },
   });
-
-  const { supported: liveSttSupported, interimText } = useLiveSpeechStt(
-    running,
-    useCallback(
-      (text: string) => {
-        send({ type: "speech_text", text });
-      },
-      [send]
-    )
-  );
 
   async function handleToggle() {
     if (running) {
@@ -231,10 +220,7 @@ function TunarunguContent({
         </p>
       )}
 
-      <p className="text-sm text-text-muted">
-        Status koneksi AI: {socketStatus}
-        {liveSttSupported ? " · Mode cepat real-time aktif" : " · Mode Whisper lokal"}
-      </p>
+      <p className="text-sm text-text-muted">Status koneksi AI: {socketStatus}</p>
 
       <div
         ref={logContainerRef}
@@ -271,13 +257,6 @@ function TunarunguContent({
               />
             );
           })
-        )}
-        {interimText && (
-          <div className="flex w-full justify-start">
-            <p className="max-w-[85%] rounded-2xl border-2 border-dashed border-primary/60 bg-surface/80 px-3.5 py-2.5 text-text-muted italic">
-              {interimText}...
-            </p>
-          </div>
         )}
       </div>
 
