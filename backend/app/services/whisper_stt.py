@@ -50,9 +50,9 @@ def transcribe_pcm16(pcm16_bytes: bytes, sample_rate: int = 16000) -> str:
     audio_f32 = audio_i16.astype(np.float32) / 32768.0
     if audio_f32.size == 0:
         return ""
-    # Abaikan potongan hening agar Whisper tidak berhalusinasi frasa penutup video
+    # Abaikan potongan hening/noise latar agar Whisper tidak berhalusinasi
     rms = float(np.sqrt(np.mean(audio_f32 * audio_f32)))
-    if rms < 0.008:
+    if rms < 0.018:
         return ""
 
     segments, _ = _model.transcribe(
@@ -60,13 +60,15 @@ def transcribe_pcm16(pcm16_bytes: bytes, sample_rate: int = 16000) -> str:
         language="id",
         beam_size=2,
         vad_filter=True,
+        vad_parameters={"min_silence_duration_ms": 300, "speech_pad_ms": 100},
         condition_on_previous_text=False,
-        initial_prompt="Percakapan bahasa Indonesia sehari-hari dan perkuliahan di kampus.",
     )
 
     parts: list[str] = []
     for seg in segments:
-        if getattr(seg, "no_speech_prob", 0.0) > 0.6:
+        if getattr(seg, "no_speech_prob", 0.0) > 0.45:
+            continue
+        if getattr(seg, "avg_logprob", 0.0) < -1.0:
             continue
         text = seg.text.strip()
         if not text:
